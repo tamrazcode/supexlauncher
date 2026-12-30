@@ -424,15 +424,18 @@ export function AppShell({ children }: { children: ReactNode }) {
       const active = dragState.active || Math.abs(dy) > 6;
       if (!active) return;
 
+      const myKey = `${dragState.kind}:${dragState.id}`;
       const els = document.elementsFromPoint(e.clientX, e.clientY);
       let hoverKey: string | null = null;
       let hoverGroupId: string | null = null;
       for (const el of els) {
         const htmlEl = el as HTMLElement;
         if (!hoverGroupId && htmlEl.dataset?.dropGroupId) {
-          hoverGroupId = htmlEl.dataset.dropGroupId;
+          if (!(dragState.kind === "group" && htmlEl.dataset.dropGroupId === dragState.id)) {
+            hoverGroupId = htmlEl.dataset.dropGroupId;
+          }
         }
-        if (!hoverKey && htmlEl.dataset?.railKey) {
+        if (!hoverKey && htmlEl.dataset?.railKey && htmlEl.dataset.railKey !== myKey) {
           hoverKey = htmlEl.dataset.railKey;
         }
       }
@@ -751,7 +754,32 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* 3. Scrollable & Draggable Instances + Groups (strictly clipped) */}
           <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex flex-col items-center gap-2.5 py-1.5">
-            {railEntries.map((entry) => {
+            {(() => {
+              const dragKey = dragState?.active
+                ? `${dragState.kind}:${dragState.id}`
+                : null;
+              const dragFromIdx = dragKey
+                ? railEntries.findIndex((r) => r.key === dragKey)
+                : -1;
+              const dragHoverIdx =
+                dragState?.active && dragState.hoverKey
+                  ? railEntries.findIndex((r) => r.key === dragState.hoverKey)
+                  : -1;
+
+              const computeShiftY = (idx: number, isThis?: boolean): number => {
+                if (!dragState?.active || isThis || dragFromIdx < 0 || dragHoverIdx < 0) {
+                  return 0;
+                }
+                if (dragFromIdx < dragHoverIdx && idx > dragFromIdx && idx <= dragHoverIdx) {
+                  return -54;
+                }
+                if (dragFromIdx > dragHoverIdx && idx >= dragHoverIdx && idx < dragFromIdx) {
+                  return 54;
+                }
+                return 0;
+              };
+
+              return railEntries.map((entry, entryIdx) => {
               if (entry.kind === "group") {
                 const g = entry.group;
                 const col = getGroupColor(g.color);
@@ -766,6 +794,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   dragState?.active &&
                   dragState.kind === "inst" &&
                   dragState.hoverGroupId === g.id;
+                const shiftY = computeShiftY(entryIdx, isDraggingThis);
 
                 return (
                   <div
@@ -775,7 +804,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                     style={{
                       transform: isDraggingThis
                         ? `translateY(${dragState.deltaY}px) scale(1.06)`
-                        : undefined,
+                        : `translateY(${shiftY}px)`,
+                      transition: isDraggingThis
+                        ? "none"
+                        : "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)",
+                      pointerEvents: isDraggingThis ? "none" : undefined,
                       zIndex: isDraggingThis ? 30 : 1,
                       backgroundColor: !g.collapsed
                         ? `rgba(${col.rgb}, 0.08)`
@@ -870,6 +903,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                                     transform: isDragChild
                                       ? `translateY(${dragState.deltaY}px) scale(1.1)`
                                       : undefined,
+                                    transition: isDragChild ? "none" : undefined,
                                     zIndex: isDragChild ? 35 : 2,
                                   }}
                                   onPointerDown={(e) => {
@@ -927,6 +961,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 dragState?.active &&
                 dragState.hoverKey === entry.key &&
                 !isDraggingThis;
+              const shiftY = computeShiftY(entryIdx, isDraggingThis);
 
               return (
                 <div
@@ -935,10 +970,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                   style={{
                     transform: isDraggingThis
                       ? `translateY(${dragState.deltaY}px) scale(1.12)`
-                      : undefined,
+                      : `translateY(${shiftY}px)`,
                     transition: isDraggingThis
                       ? "none"
                       : "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    pointerEvents: isDraggingThis ? "none" : undefined,
                     zIndex: isDraggingThis ? 30 : 1,
                   }}
                   className={`relative flex items-center justify-center w-full select-none ${
@@ -1001,7 +1037,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </Tooltip>
                 </div>
               );
-            })}
+            });
+            })()}
 
             <Tooltip label="Создать инстанс (Ctrl+N)">
               <button

@@ -406,7 +406,7 @@ export function MarketplacePage() {
       )}
 
       {/* Main 2-column XMCL layout: Cards Grid (left) + Filters Sidebar (right) */}
-      <div className="flex flex-col xl:flex-row items-start gap-5">
+      <div className="flex flex-col lg:flex-row items-start gap-5">
         {/* Left column: Search + Modpack Cards Grid */}
         <div className="flex-1 min-w-0 w-full space-y-4">
           <form
@@ -601,7 +601,7 @@ export function MarketplacePage() {
         </div>
 
         {/* Right Filter Sidebar (XMCL-style: Loaders, MC Version, Modrinth Categories) */}
-        <aside className="w-full xl:w-[270px] shrink-0 space-y-4">
+        <aside className="w-full lg:w-[255px] shrink-0 space-y-4">
           {hasActiveFilters && (
             <button
               type="button"

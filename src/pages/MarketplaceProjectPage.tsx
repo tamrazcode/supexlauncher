@@ -482,8 +482,8 @@ export function MarketplaceProjectPage() {
             })}
           </div>
 
-          {/* Main 2-column Modrinth layout: Content left + Metadata sidebar right */}
-          <div className="flex flex-col xl:flex-row items-start gap-5">
+          {/* Main 2-column Modrinth layout: ALWAYS side-by-side (Content left + Metadata sidebar right) */}
+          <div className="flex flex-col md:flex-row items-start gap-5">
             {/* Left primary column */}
             <div className="flex-1 min-w-0 w-full">
               {tab === "description" && (
@@ -626,8 +626,8 @@ export function MarketplaceProjectPage() {
               )}
             </div>
 
-            {/* Right Modrinth-style sidebar */}
-            <aside className="w-full xl:w-[300px] shrink-0 space-y-4">
+            {/* Right Modrinth-style sidebar (always pinned to the right of Description / Gallery / Versions) */}
+            <aside className="w-full md:w-[280px] shrink-0 space-y-4">
               {/* 1. Compatibility card */}
               <div className="obsidian-panel rounded-3xl p-5 space-y-4">
                 <div className="flex items-center gap-2 text-sm font-bold text-white">
