@@ -29,7 +29,7 @@ export function TaskDrawer() {
         return (
           <div
             key={task.taskId}
-            className="rounded-xl border border-zinc-800 bg-zinc-900/95 backdrop-blur-md p-3 shadow-2xl"
+            className="obsidian-modal rounded-2xl p-3.5 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-2 min-w-0">

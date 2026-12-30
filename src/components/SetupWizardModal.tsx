@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   Cpu,
   Download,
@@ -86,167 +88,169 @@ export function SetupWizardModal({ open, onClose }: SetupWizardModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4">
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-800 bg-zinc-900 shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-zinc-800 bg-gradient-to-r from-emerald-500/10 to-transparent">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center text-zinc-950 font-black text-xl">
-              S
-            </div>
-            <div>
-              <h2 className="text-base font-bold text-zinc-100">
-                Добро пожаловать в Supex
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Быстрая настройка лаунчера • Шаг {step} из 3
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2 mt-4">
-            {[1, 2, 3].map((n) => (
-              <div
-                key={n}
-                className={`h-1 rounded-full transition ${
-                  n <= step ? "bg-emerald-500" : "bg-zinc-800"
-                }`}
-              />
-            ))}
-          </div>
+      <div className="w-full max-w-md rounded-3xl obsidian-modal overflow-hidden p-6 space-y-6">
+        {/* Top thin step bars (Reference #4) */}
+        <div className="flex items-center justify-center gap-2">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className={`h-1 w-12 rounded-full transition-all ${
+                n === step
+                  ? "bg-emerald-400 shadow-[0_0_12px_rgba(52,211,153,0.8)]"
+                  : n < step
+                    ? "bg-emerald-500/50"
+                    : "bg-white/15"
+              }`}
+            />
+          ))}
         </div>
 
-        {/* Body */}
-        <div className="p-6 space-y-4">
-          {step === 1 && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                <FolderOpen className="w-4 h-4 text-emerald-400" />
-                Хранилище данных и система
-              </div>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Supex хранит все версии Minecraft, библиотеки, ассеты и изолированные инстансы в единой директории, экономя место на диске.
-              </p>
-              {sysInfoQuery.data && (
-                <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-3.5 space-y-2 text-xs">
-                  <div className="text-zinc-500">Папка данных (Data Root)</div>
-                  <div className="font-mono text-zinc-200 break-all">
+        {/* Center icon + heading */}
+        <div className="text-center space-y-2">
+          <div className="glow-icon-tile mx-auto !w-14 !h-14 !rounded-2xl text-emerald-400">
+            {step === 1 ? (
+              <FolderOpen className="w-6 h-6" />
+            ) : step === 2 ? (
+              <Cpu className="w-6 h-6" />
+            ) : (
+              <User className="w-6 h-6" />
+            )}
+          </div>
+          <h2 className="text-lg font-bold text-white tracking-tight">
+            {step === 1
+              ? "Добро пожаловать в Supex"
+              : step === 2
+                ? "Проверка окружения Java"
+                : "Ваш игровой профиль"}
+          </h2>
+          <p className="text-xs text-zinc-400 max-w-xs mx-auto leading-relaxed">
+            {step === 1
+              ? "Изолированные сборки, общее хранилище ресурсов и быстрая загрузка."
+              : step === 2
+                ? "Supex автоматически подбирает нужную версию Java для каждого Minecraft."
+                : "Введите ник для быстрого старта (Microsoft и Ely.by доступны в Аккаунтах)."}
+          </p>
+        </div>
+
+        {/* Step body */}
+        <div className="space-y-2.5">
+          {step === 1 && sysInfoQuery.data && (
+            <div className="space-y-2.5">
+              <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 flex items-center gap-3">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                  <FolderOpen className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold text-zinc-100">
+                    Папка данных
+                  </div>
+                  <div className="text-[11px] font-mono text-zinc-400 truncate">
                     {sysInfoQuery.data.dataRoot}
                   </div>
-                  <div className="flex items-center justify-between pt-2 border-t border-zinc-800/70 text-[11px] text-zinc-400">
-                    <span>
-                      ОС: {sysInfoQuery.data.os} ({sysInfoQuery.data.arch})
-                    </span>
-                    <span>RAM: {sysInfoQuery.data.totalMemoryMb} MB</span>
-                  </div>
                 </div>
-              )}
+              </div>
+
+              <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] p-3.5 flex items-center justify-between text-xs text-zinc-400">
+                <span>
+                  {sysInfoQuery.data.os} ({sysInfoQuery.data.arch})
+                </span>
+                <span className="glow-pill glow-pill-emerald">
+                  {sysInfoQuery.data.totalMemoryMb} MB RAM
+                </span>
+              </div>
             </div>
           )}
 
           {step === 2 && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <Cpu className="w-4 h-4 text-emerald-400" />
-                  Проверка Java
-                </div>
+            <div className="space-y-2">
+              <div className="flex justify-end">
                 <button
                   onClick={() => detectMutation.mutate()}
-                  className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-white cursor-pointer"
                 >
                   <RefreshCw
-                    className={`w-3.5 h-3.5 ${detectMutation.isPending ? "animate-spin" : ""}`}
+                    className={`w-3 h-3 ${detectMutation.isPending ? "animate-spin" : ""}`}
                   />
                   Пересканировать
                 </button>
               </div>
-              <p className="text-xs text-zinc-400">
-                Для Minecraft 1.21+ нужна Java 21, для 1.18–1.20.4 — Java 17, для 1.12.2 и ниже — Java 8. Supex также умеет докачивать нужную Java автоматически при запуске.
-              </p>
-
-              <div className="space-y-2">
-                {[
-                  { major: 21, label: "Java 21 (MC 1.20.5 – 1.21.x)", installed: hasJava21 },
-                  { major: 17, label: "Java 17 (MC 1.17 – 1.20.4)", installed: hasJava17 },
-                  { major: 8, label: "Java 8 (MC 1.7.10 – 1.16.5)", installed: hasJava8 },
-                ].map((item) => (
-                  <div
-                    key={item.major}
-                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-zinc-800 bg-zinc-950"
-                  >
-                    <div className="text-xs font-medium text-zinc-200">
-                      {item.label}
+              {[
+                { major: 21, label: "Java 21", sub: "Minecraft 1.20.5 – 1.21.x", installed: hasJava21 },
+                { major: 17, label: "Java 17", sub: "Minecraft 1.17 – 1.20.4", installed: hasJava17 },
+                { major: 8, label: "Java 8", sub: "Minecraft 1.7.10 – 1.16.5", installed: hasJava8 },
+              ].map((item) => (
+                <div
+                  key={item.major}
+                  className="rounded-2xl bg-white/[0.03] border border-white/[0.08] px-3.5 py-3 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 font-mono text-xs font-bold">
+                      {item.major}
                     </div>
-                    {item.installed ? (
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-medium">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Найдена
-                      </span>
-                    ) : (
-                      <button
-                        disabled={installingMajor !== null}
-                        onClick={() => handleInstallJava(item.major)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50 text-xs font-medium cursor-pointer"
-                      >
-                        {installingMajor === item.major ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5" />
-                        )}
-                        Установить
-                      </button>
-                    )}
+                    <div>
+                      <div className="text-xs font-semibold text-zinc-100">
+                        {item.label}
+                      </div>
+                      <div className="text-[11px] text-zinc-400">{item.sub}</div>
+                    </div>
                   </div>
-                ))}
-              </div>
+                  {item.installed ? (
+                    <span className="glow-pill glow-pill-emerald">
+                      <CheckCircle2 className="w-3 h-3" />
+                      OK
+                    </span>
+                  ) : (
+                    <button
+                      disabled={installingMajor !== null}
+                      onClick={() => handleInstallJava(item.major)}
+                      className="glow-pill glow-pill-cyan cursor-pointer hover:brightness-110"
+                    >
+                      {installingMajor === item.major ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Download className="w-3 h-3" />
+                      )}
+                      Скачать
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
           )}
 
           {step === 3 && (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                <User className="w-4 h-4 text-emerald-400" />
-                Ваш игровой профиль
-              </div>
-              <p className="text-xs text-zinc-400">
-                Введите никнейм для оффлайн-игры (поддержка лицензии Microsoft и Ely.by/Yggdrasil будет добавлена в следующем обновлении).
-              </p>
-
+            <div className="space-y-3">
               {(accountsQuery.data?.length ?? 0) > 0 ? (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-200 flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  Активный профиль уже создан: {accountsQuery.data![0].username}
+                <div className="glow-pill glow-pill-emerald w-full justify-center !py-3 !rounded-2xl">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Профиль готов: {accountsQuery.data![0].username}
                 </div>
               ) : (
-                <div>
-                  <label className="block text-xs text-zinc-400 mb-1.5">
-                    Никнейм Minecraft (3–16 символов)
-                  </label>
-                  <input
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Steve"
-                    className="w-full px-3.5 py-2.5 text-sm rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
+                <input
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  placeholder="Никнейм Minecraft (например, Steve)"
+                  className="w-full px-4 py-3 text-sm rounded-2xl bg-black/50 border border-white/10 text-white placeholder:text-zinc-500 focus:outline-none focus:border-emerald-400/60"
+                />
               )}
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-4 border-t border-zinc-800 bg-zinc-950/60">
+        {/* Footer pill buttons (Reference #4) */}
+        <div className="flex items-center justify-between pt-2">
           {step > 1 ? (
             <button
               onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3)}
-              className="px-3.5 py-2 rounded-xl border border-zinc-800 text-xs font-medium text-zinc-300 hover:bg-zinc-800 transition cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/[0.04] border border-white/10 text-xs text-zinc-300 hover:bg-white/[0.08] cursor-pointer"
             >
+              <ArrowLeft className="w-3.5 h-3.5" />
               Назад
             </button>
           ) : (
             <button
               onClick={finishOnboarding}
-              className="text-xs text-zinc-500 hover:text-zinc-300 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white/[0.04] border border-white/10 text-xs text-zinc-400 hover:text-zinc-200 cursor-pointer"
             >
               Пропустить
             </button>
@@ -255,17 +259,18 @@ export function SetupWizardModal({ open, onClose }: SetupWizardModalProps) {
           {step < 3 ? (
             <button
               onClick={() => setStep((s) => (s + 1) as 1 | 2 | 3)}
-              className="px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold transition cursor-pointer"
+              className="btn-luminous px-5 py-2 text-xs"
             >
               Далее
+              <ArrowRight className="w-3.5 h-3.5" />
             </button>
           ) : (
             <button
               onClick={finishOnboarding}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold transition cursor-pointer"
+              className="btn-luminous px-5 py-2 text-xs"
             >
               <Rocket className="w-3.5 h-3.5" />
-              Начать работу
+              Начать
             </button>
           )}
         </div>

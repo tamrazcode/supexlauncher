@@ -221,7 +221,7 @@ export function AccountsPage() {
   const accountBadge = (type: string) => {
     if (type === "microsoft") {
       return (
-        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30">
+        <span className="glow-pill glow-pill-blue">
           <ShieldCheck className="w-3 h-3" />
           Microsoft
         </span>
@@ -229,14 +229,14 @@ export function AccountsPage() {
     }
     if (type === "yggdrasil") {
       return (
-        <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-violet-500/15 text-violet-300 border border-violet-500/30">
+        <span className="glow-pill glow-pill-violet">
           <Globe className="w-3 h-3" />
           Yggdrasil
         </span>
       );
     }
     return (
-      <span className="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-400">
+      <span className="glow-pill glow-pill-zinc">
         {t.accounts.offlineBadge}
       </span>
     );
@@ -559,7 +559,7 @@ export function AccountsPage() {
         </div>
 
         {/* Right column: 3D Skin & Cape Studio */}
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-4 h-fit">
+        <div className="glow-card glow-card-emerald p-5 space-y-4 h-fit">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-zinc-100">
               3D Скин и плащ

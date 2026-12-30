@@ -6,48 +6,112 @@
     <title>Установка Supex</title>
     <style>
       :root {
-        --bg: #09090b;
-        --panel: #111216;
-        --border: #27272a;
+        --bg: #050608;
         --text: #f4f4f5;
         --muted: #a1a1aa;
         --emerald: #10b981;
-        --emerald-hover: #34d399;
       }
       * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
-      body { background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; display: flex; flex-direction: column; border: 1px solid var(--border); }
-      .titlebar { height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid #1c1c21; background: rgba(17,18,22,0.9); }
+      body {
+        background-color: var(--bg);
+        background-image:
+          radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16,185,129,0.18), transparent 65%),
+          radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
+        background-size: 100% 100%, 18px 18px;
+        color: var(--text);
+        height: 100vh;
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        border: 1px solid rgba(255,255,255,0.1);
+      }
+      .titlebar {
+        height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        border-bottom: 1px solid rgba(255,255,255,0.07);
+        background: rgba(7,8,11,0.85);
+      }
       .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 13px; }
-      .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, #34d399, #059669); color: #09090b; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 13px; }
+      .logo {
+        width: 24px; height: 24px; border-radius: 8px;
+        background: linear-gradient(135deg, #34d399, #059669);
+        color: #09090b; display: flex; align-items: center; justify-content: center;
+        font-weight: 900; font-size: 13px;
+        box-shadow: 0 0 16px rgba(16,185,129,0.55);
+      }
       .win-btns { display: flex; gap: 6px; }
-      .win-btn { width: 28px; height: 28px; border-radius: 7px; border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; }
-      .win-btn:hover { background: #27272a; color: #fff; }
-      .win-btn.close:hover { background: #dc2626; color: #fff; }
-      .content { flex: 1; padding: 24px 28px; display: flex; flex-direction: column; justify-content: space-between; background: radial-gradient(circle at top right, rgba(16,185,129,0.12), transparent 55%); }
-      h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
+      .win-btn { width: 28px; height: 28px; border-radius: 8px; border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; transition: 0.15s; }
+      .win-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+      .win-btn.close:hover { background: rgba(239,68,68,0.85); color: #fff; }
+      .content { flex: 1; padding: 24px 28px; display: flex; flex-direction: column; justify-content: space-between; }
+      h1 { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; color: #fff; }
       p.sub { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
-      .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; margin-top: 14px; }
-      .label { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; display: block; }
+      .glow-card {
+        border-radius: 20px;
+        background: linear-gradient(180deg, #0b0c10 0%, #070a12 100%);
+        border: 1px solid rgba(52,211,153,0.22);
+        box-shadow:
+          inset 0 -24px 36px -18px rgba(16,185,129,0.45),
+          inset 0 -2px 6px -1px rgba(255,255,255,0.32),
+          inset 0 1px 1px rgba(255,255,255,0.12);
+        padding: 16px 18px;
+        margin-top: 14px;
+      }
+      .panel {
+        border-radius: 18px;
+        background: rgba(12,14,19,0.85);
+        border: 1px solid rgba(255,255,255,0.08);
+        padding: 14px 16px;
+        margin-top: 12px;
+      }
+      .label { font-size: 11.5px; color: var(--muted); margin-bottom: 7px; display: block; font-weight: 600; }
       .row { display: flex; gap: 8px; }
-      input[type="text"] { flex: 1; background: #09090b; border: 1px solid var(--border); color: var(--text); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; font-family: Consolas, monospace; outline: none; }
-      input[type="text"]:focus { border-color: var(--emerald); }
-      .btn { padding: 9px 16px; border-radius: 10px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: #18181b; color: var(--text); cursor: pointer; transition: 0.15s; }
-      .btn:hover { background: #27272a; }
-      .btn-primary { background: var(--emerald); color: #09090b; border-color: transparent; }
-      .btn-primary:hover { background: var(--emerald-hover); }
-      .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+      input[type="text"] {
+        flex: 1; background: rgba(5,6,8,0.85); border: 1px solid rgba(255,255,255,0.12);
+        color: #fff; border-radius: 999px; padding: 9px 14px; font-size: 12px; font-family: Consolas, monospace; outline: none;
+      }
+      input[type="text"]:focus { border-color: rgba(52,211,153,0.65); }
+      .btn {
+        padding: 9px 16px; border-radius: 999px; font-size: 12px; font-weight: 600;
+        border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.05); color: #fff; cursor: pointer; transition: 0.18s;
+      }
+      .btn:hover { background: rgba(255,255,255,0.1); }
+      .btn-primary {
+        background: linear-gradient(180deg, rgba(16,185,129,0.32) 0%, rgba(5,150,105,0.6) 100%);
+        border: 1px solid rgba(52,211,153,0.65);
+        color: #ecfdf5;
+        box-shadow:
+          inset 0 1px 1px rgba(255,255,255,0.35),
+          inset 0 -8px 14px rgba(16,185,129,0.45),
+          0 8px 22px -6px rgba(16,185,129,0.65);
+      }
+      .btn-primary:hover { filter: brightness(1.12); }
+      .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
       .checks { display: flex; gap: 18px; margin-top: 12px; font-size: 12px; color: #d4d4d8; }
       .checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
       .checks input { accent-color: var(--emerald); }
       .java-pills { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
-      .pill { font-size: 11px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: #09090b; color: var(--muted); }
-      .pill.ok { border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.12); color: #6ee7b7; }
-      .progress-wrap { margin-top: 14px; display: none; }
-      .bar-bg { height: 8px; border-radius: 999px; background: #1f1f24; overflow: hidden; }
-      .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #34d399); transition: width 0.2s; }
+      .pill {
+        font-size: 11px; font-weight: 600; padding: 5px 12px; border-radius: 999px;
+        background: rgba(10,12,16,0.88);
+        border: 1px solid rgba(161,161,170,0.4);
+        color: #d4d4d8;
+        box-shadow: inset 0 0 12px rgba(113,113,122,0.32);
+      }
+      .pill.ok {
+        border-color: rgba(52,211,153,0.6);
+        color: #6ee7b7;
+        box-shadow: inset 0 0 14px rgba(16,185,129,0.48), 0 0 12px -4px rgba(16,185,129,0.45);
+      }
+      .progress-wrap { margin-top: 12px; display: none; }
+      .bar-bg { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
+      .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #6ee7b7); box-shadow: 0 0 12px rgba(52,211,153,0.75); transition: width 0.2s; }
       .status-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
-      .err { margin-top: 10px; font-size: 12px; color: #f87171; display: none; }
-      .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid #1c1c21; }
+      .err { margin-top: 8px; font-size: 12px; color: #fca5a5; display: none; }
+      .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.07); }
       .ver { font-size: 11px; color: #71717a; font-family: Consolas, monospace; }
     </style>
   </head>
@@ -55,7 +119,7 @@
     <div class="titlebar" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
         <div class="logo">S</div>
-        <span>Установка Supex Launcher</span>
+        <span>Установка Supex</span>
       </div>
       <div class="win-btns">
         <button class="win-btn" id="minBtn">—</button>
@@ -65,10 +129,10 @@
 
     <div class="content">
       <div>
-        <h1>Добро пожаловать в Supex</h1>
-        <p class="sub">Универсальный Minecraft-лаунчер с поддержкой Microsoft, Yggdrasil, оффлайн-профилей, модлоадеров и автообновлений.</p>
+        <h1>Установка Supex</h1>
+        <p class="sub">Выберите папку установки — лаунчер сам проверит Java, создаст ярлыки и настроит автообновление.</p>
 
-        <div class="card">
+        <div class="glow-card">
           <label class="label">Папка установки</label>
           <div class="row">
             <input type="text" id="dirInput" />
@@ -80,7 +144,7 @@
           </div>
         </div>
 
-        <div class="card">
+        <div class="panel">
           <label class="label">Проверка окружения Java</label>
           <div class="java-pills" id="javaPills">
             <span class="pill">Сканирование...</span>
@@ -98,7 +162,7 @@
       </div>
 
       <div class="footer">
-        <span class="ver">Supex Setup • github.com/tamrazcode/supexlauncher</span>
+        <span class="ver">Supex Setup • tamrazcode/supexlauncher</span>
         <div class="row">
           <button class="btn btn-primary" id="installBtn">Установить Supex</button>
         </div>
@@ -130,14 +194,14 @@
       invoke("check_system_java").then((j) => {
         javaPills.innerHTML = "";
         const items = [
-          { label: "Java 21 (MC 1.21+)", ok: j.hasJava21 },
-          { label: "Java 17 (MC 1.18–1.20)", ok: j.hasJava17 },
-          { label: "Java 8 (MC 1.12.2)", ok: j.hasJava8 },
+          { label: "Java 21", ok: j.hasJava21 },
+          { label: "Java 17", ok: j.hasJava17 },
+          { label: "Java 8", ok: j.hasJava8 },
         ];
         items.forEach((it) => {
           const el = document.createElement("span");
           el.className = "pill" + (it.ok ? " ok" : "");
-          el.textContent = (it.ok ? "✓ " : "• ") + it.label + (it.ok ? "" : " (автоскачается)");
+          el.textContent = (it.ok ? "✓ " : "• ") + it.label + (it.ok ? " найдена" : " (авто)");
           javaPills.appendChild(el);
         });
       });

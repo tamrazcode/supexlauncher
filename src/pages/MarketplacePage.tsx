@@ -230,11 +230,19 @@ export function MarketplacePage() {
           {formatError(searchQuery.error)}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {(searchQuery.data?.hits ?? []).map((proj) => (
             <div
               key={`${proj.source}-${proj.id}`}
-              className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 hover:border-zinc-700 p-4 flex gap-3.5 transition"
+              className={`glow-card ${
+                proj.source === "curseforge"
+                  ? "glow-card-amber"
+                  : projectType === "shader"
+                    ? "glow-card-violet"
+                    : projectType === "resourcepack"
+                      ? "glow-card-blue"
+                      : "glow-card-emerald"
+              } p-4 flex gap-3.5`}
             >
               {proj.iconUrl ? (
                 <img

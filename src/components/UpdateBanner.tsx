@@ -42,23 +42,20 @@ export function UpdateBanner() {
   };
 
   return (
-    <div className="mb-5 rounded-2xl border border-emerald-500/35 bg-gradient-to-r from-emerald-500/15 via-emerald-500/10 to-teal-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3 min-w-0">
-        <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 shrink-0">
+    <div className="mb-6 glow-card glow-card-emerald !rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div className="relative z-10 flex items-center gap-3 min-w-0">
+        <div className="glow-icon-tile !w-9 !h-9 text-emerald-300 shrink-0">
           <Sparkles className="w-4 h-4" />
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-emerald-200">
+            <span className="text-xs font-semibold text-white">
               {locale === "ru"
                 ? "Доступна новая версия Supex"
                 : "New Supex update available"}
             </span>
-            <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-emerald-500 text-zinc-950 font-bold">
+            <span className="glow-pill glow-pill-emerald font-mono">
               v{info.latestVersion}
-            </span>
-            <span className="text-[11px] text-zinc-400 font-mono hidden sm:inline">
-              (v{info.currentVersion} → v{info.latestVersion})
             </span>
           </div>
           {info.body && (
@@ -69,12 +66,12 @@ export function UpdateBanner() {
         </div>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="relative z-10 flex items-center gap-2">
         <a
           href={info.htmlUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-zinc-700/80 bg-zinc-900/70 text-zinc-300 hover:text-zinc-100 text-xs transition"
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/15 bg-black/40 text-zinc-200 hover:text-white text-xs transition"
         >
           <ExternalLink className="w-3.5 h-3.5" />
           GitHub
@@ -82,7 +79,7 @@ export function UpdateBanner() {
         <button
           onClick={handleInstall}
           disabled={installing}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 hover:bg-emerald-400 disabled:opacity-60 text-xs font-semibold transition cursor-pointer"
+          className="btn-luminous px-4 py-1.5 text-xs"
         >
           {installing ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -93,7 +90,7 @@ export function UpdateBanner() {
         </button>
         <button
           onClick={() => setDismissed(true)}
-          className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800/70 transition cursor-pointer"
+          className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
           title="Dismiss"
         >
           <X className="w-3.5 h-3.5" />
