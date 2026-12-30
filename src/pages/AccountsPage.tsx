@@ -77,25 +77,26 @@ export function AccountsPage() {
     retry: false,
   });
 
-  // Poll Microsoft Device Code automatically
+  // Poll Microsoft Device Code sequentially (never overlap requests while XBL/XSTS/MC chain runs)
   useEffect(() => {
     if (!deviceCode || !msPolling) return;
     let cancelled = false;
-    const intervalMs = Math.max(deviceCode.interval, 3) * 1000;
+    let timer: number | undefined;
+    const intervalMs = Math.max(deviceCode.interval, 4) * 1000;
 
-    const timer = window.setInterval(async () => {
+    const pollOnce = async () => {
       if (cancelled) return;
       try {
         const account = await api.msPollDeviceCode(deviceCode.deviceCode);
-        if (account && !cancelled) {
+        if (cancelled) return;
+        if (account) {
           setMsPolling(false);
           setDeviceCode(null);
           await queryClient.invalidateQueries({ queryKey: ["accounts"] });
-          showToast(
-            "success",
-            `Вход Microsoft выполнен: ${account.username}`
-          );
+          showToast("success", `Вход Microsoft выполнен: ${account.username}`);
+          return;
         }
+        timer = window.setTimeout(pollOnce, intervalMs);
       } catch (err) {
         if (!cancelled) {
           setMsPolling(false);
@@ -103,11 +104,13 @@ export function AccountsPage() {
           showToast("error", formatError(err));
         }
       }
-    }, intervalMs);
+    };
+
+    timer = window.setTimeout(pollOnce, intervalMs);
 
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
     };
   }, [deviceCode, msPolling, queryClient, showToast]);
 
