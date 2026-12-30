@@ -1,0 +1,717 @@
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use chrono::Utc;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Command;
+use tokio::sync::oneshot;
+use zip::ZipArchive;
+
+use crate::auth::{self, Account};
+use crate::config::{AppSettings, LauncherPaths};
+use crate::db::Database;
+use crate::downloader::{DownloadItem, Downloader, ProgressCallback, TaskProgressEvent};
+use crate::error::{AppError, AppResult};
+use crate::instances::{self, Instance};
+use crate::java::{self, sanitize_archive_path};
+use crate::versions::{
+    self, AssetIndexFile, RuleContext, VersionJson, RESOURCES_BASE_URL,
+};
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceLogEvent {
+    pub instance_id: String,
+    pub timestamp: i64,
+    pub level: String,  // "DEBUG" | "INFO" | "WARN" | "ERROR" | "FATAL"
+    pub stream: String, // "stdout" | "stderr" | "launcher"
+    pub line: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceStatusEvent {
+    pub instance_id: String,
+    pub status: String, // "preparing" | "downloading" | "launching" | "running" | "exited" | "crashed"
+    pub exit_code: Option<i32>,
+    pub message: Option<String>,
+}
+
+struct RunningEntry {
+    kill_tx: Option<oneshot::Sender<()>>,
+    pid: Option<u32>,
+}
+
+#[derive(Clone, Default)]
+pub struct ProcessRegistry {
+    running: Arc<Mutex<HashMap<String, RunningEntry>>>,
+}
+
+impl ProcessRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_running(&self, instance_id: &str) -> bool {
+        let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        map.contains_key(instance_id)
+    }
+
+    pub fn list_running(&self) -> Vec<String> {
+        let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        map.keys().cloned().collect()
+    }
+
+    fn insert(&self, instance_id: String, pid: Option<u32>, kill_tx: oneshot::Sender<()>) {
+        let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        map.insert(
+            instance_id,
+            RunningEntry {
+                kill_tx: Some(kill_tx),
+                pid,
+            },
+        );
+    }
+
+    fn remove(&self, instance_id: &str) {
+        let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        map.remove(instance_id);
+    }
+
+    pub fn kill(&self, instance_id: &str) -> AppResult<()> {
+        let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let entry = map.get_mut(instance_id).ok_or_else(|| {
+            AppError::NotFound(format!("Instance {} is not running", instance_id))
+        })?;
+        if let Some(tx) = entry.kill_tx.take() {
+            let _ = tx.send(());
+        }
+        let _ = entry.pid;
+        Ok(())
+    }
+}
+
+pub fn emit_status(
+    app: &AppHandle,
+    instance_id: &str,
+    status: &str,
+    exit_code: Option<i32>,
+    message: Option<String>,
+) {
+    let _ = app.emit(
+        "instance://status",
+        InstanceStatusEvent {
+            instance_id: instance_id.to_string(),
+            status: status.to_string(),
+            exit_code,
+            message,
+        },
+    );
+}
+
+pub fn emit_log(app: &AppHandle, instance_id: &str, stream: &str, line: impl Into<String>) {
+    let line = line.into();
+    let level = detect_log_level(&line, stream);
+    let _ = app.emit(
+        "instance://log",
+        InstanceLogEvent {
+            instance_id: instance_id.to_string(),
+            timestamp: Utc::now().timestamp_millis(),
+            level: level.to_string(),
+            stream: stream.to_string(),
+            line,
+        },
+    );
+}
+
+pub fn detect_log_level(line: &str, stream: &str) -> &'static str {
+    let upper = line.to_uppercase();
+    if upper.contains("/FATAL") || upper.contains("[FATAL]") || upper.contains("OUTOFMEMORYERROR") {
+        "FATAL"
+    } else if upper.contains("/ERROR")
+        || upper.contains("[ERROR]")
+        || upper.contains("EXCEPTION")
+        || upper.contains("CAUSED BY:")
+        || stream == "stderr"
+    {
+        "ERROR"
+    } else if upper.contains("/WARN") || upper.contains("[WARN]") {
+        "WARN"
+    } else if upper.contains("/DEBUG") || upper.contains("[DEBUG]") {
+        "DEBUG"
+    } else {
+        "INFO"
+    }
+}
+
+/// Safely extracts native libraries (`.dll`/`.so`/`.dylib`) from native JARs with Zip Slip protection.
+pub fn extract_natives_safe(
+    natives: &[(PathBuf, Vec<String>)],
+    natives_dir: &Path,
+) -> AppResult<()> {
+    if natives_dir.exists() {
+        let _ = fs::remove_dir_all(natives_dir);
+    }
+    fs::create_dir_all(natives_dir)?;
+
+    for (jar_path, excludes) in natives {
+        if !jar_path.is_file() {
+            continue;
+        }
+        let file = File::open(jar_path)?;
+        let mut archive = ZipArchive::new(file)?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let name = entry.name().to_string();
+            if entry.is_dir() || name.starts_with("META-INF/") {
+                continue;
+            }
+            if excludes.iter().any(|ex| name.starts_with(ex)) {
+                continue;
+            }
+            let safe_rel = sanitize_archive_path(&name)?;
+            let out_path = natives_dir.join(safe_rel);
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut out_file = File::create(&out_path)?;
+            io::copy(&mut entry, &mut out_file)?;
+        }
+    }
+    Ok(())
+}
+
+/// Materializes legacy assets for old Minecraft versions (`virtual` or `map_to_resources`).
+fn prepare_legacy_assets(
+    index: &AssetIndexFile,
+    paths: &LauncherPaths,
+    instance_dir: &Path,
+) -> AppResult<PathBuf> {
+    let target_root = if index.map_to_resources {
+        instance_dir.join("resources")
+    } else {
+        paths.assets_dir().join("virtual").join("legacy")
+    };
+
+    for (rel_name, obj) in &index.objects {
+        let prefix = &obj.hash[0..2.min(obj.hash.len())];
+        let src = paths.assets_dir().join("objects").join(prefix).join(&obj.hash);
+        if !src.is_file() {
+            continue;
+        }
+        let safe_rel = sanitize_archive_path(rel_name)?;
+        let dst = target_root.join(safe_rel);
+        if dst.is_file() {
+            continue;
+        }
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // Prefer hardlink to save disk space, fallback to copy
+        if fs::hard_link(&src, &dst).is_err() {
+            let _ = fs::copy(&src, &dst);
+        }
+    }
+
+    Ok(target_root)
+}
+
+fn substitute_placeholders(arg: &str, vars: &HashMap<&str, String>) -> String {
+    let mut out = arg.to_string();
+    for (k, v) in vars {
+        let needle = format!("${{{}}}", k);
+        if out.contains(&needle) {
+            out = out.replace(&needle, v);
+        }
+    }
+    out
+}
+
+pub fn build_classpath_string(entries: &[PathBuf]) -> String {
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    entries
+        .iter()
+        .map(|p| p.to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join(sep)
+}
+
+/// Full Phase 1 Vanilla launch pipeline: resolve version, Java, libraries, assets, natives, spawn & stream logs.
+pub async fn launch_instance(
+    app: AppHandle,
+    db: Database,
+    paths: LauncherPaths,
+    downloader: Downloader,
+    registry: ProcessRegistry,
+    instance_id: String,
+    account_id_override: Option<String>,
+) -> AppResult<()> {
+    if registry.is_running(&instance_id) {
+        return Err(AppError::Launch("Instance is already running".into()));
+    }
+
+    let instance: Instance = instances::get_instance(&db, &paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Instance {} not found", instance_id)))?;
+
+    let settings: AppSettings = db.load_app_settings(&paths.root)?;
+
+    // Resolve account: explicit override -> instance-bound -> globally active
+    let account: Account = if let Some(acc_id) = account_id_override.or(instance.account_id.clone()) {
+        auth::get_account(&db, &acc_id)?
+            .ok_or_else(|| AppError::NotFound("Selected account not found".into()))?
+    } else {
+        auth::get_active_account(&db)?.ok_or_else(|| {
+            AppError::Validation(
+                "No active account. Create an offline account in Accounts first.".into(),
+            )
+        })?
+    };
+
+    emit_status(&app, &instance_id, "preparing", None, None);
+    emit_log(
+        &app,
+        &instance_id,
+        "launcher",
+        format!(
+            "[Supex] Preparing {} (Minecraft {} / {}) as {}",
+            instance.name, instance.mc_version, instance.loader_type, account.username
+        ),
+    );
+
+    let progress_cb: ProgressCallback = {
+        let app = app.clone();
+        Arc::new(move |evt: TaskProgressEvent| {
+            let _ = app.emit("task://progress", evt);
+        })
+    };
+
+    // 1. Fetch & parse Mojang version JSON
+    let version_json: VersionJson =
+        versions::ensure_version_json(downloader.client(), &paths, &instance.mc_version).await?;
+
+    // 2. Resolve Java runtime (instance override -> global default -> auto-match -> auto-install Adoptium)
+    let required_java = versions::recommended_java_major(&version_json);
+    let java_path: PathBuf = if let Some(custom) = &instance.java_path {
+        PathBuf::from(custom)
+    } else if let Some(default_java) = &settings.default_java_path {
+        PathBuf::from(default_java)
+    } else if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
+        PathBuf::from(found.path)
+    } else {
+        // Re-scan system once before downloading
+        let _ = java::detect_and_sync_java_runtimes(&db, &paths);
+        if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
+            PathBuf::from(found.path)
+        } else {
+            emit_status(
+                &app,
+                &instance_id,
+                "downloading",
+                None,
+                Some(format!("Installing Java {} (Adoptium Temurin)...", required_java)),
+            );
+            emit_log(
+                &app,
+                &instance_id,
+                "launcher",
+                format!(
+                    "[Supex] Java {} not found locally. Downloading Eclipse Adoptium Temurin {}...",
+                    required_java, required_java
+                ),
+            );
+            let installed = java::install_adoptium_java(
+                &downloader,
+                &db,
+                &paths,
+                required_java,
+                Some(progress_cb.clone()),
+            )
+            .await?;
+            PathBuf::from(installed.path)
+        }
+    };
+
+    if !java_path.is_file() {
+        return Err(AppError::Java(format!(
+            "Configured Java executable does not exist: {}",
+            java_path.display()
+        )));
+    }
+
+    emit_log(
+        &app,
+        &instance_id,
+        "launcher",
+        format!("[Supex] Using Java: {}", java_path.display()),
+    );
+
+    // 3. Build RuleContext & resolve libraries + client JAR
+    let mut features = HashMap::new();
+    let has_custom_res = instance.window_width.is_some() && instance.window_height.is_some();
+    features.insert("has_custom_resolution".to_string(), has_custom_res);
+    features.insert("is_demo_user".to_string(), false);
+    let rule_ctx = RuleContext::current(features);
+
+    let resolved_libs = versions::resolve_libraries(&version_json, &paths, &rule_ctx);
+
+    let mut download_queue: Vec<DownloadItem> = resolved_libs.downloads;
+
+    // Client JAR
+    let client_jar_path = paths
+        .versions_dir()
+        .join(&version_json.id)
+        .join(format!("{}.jar", version_json.id));
+    if let Some(client_dl) = version_json
+        .downloads
+        .as_ref()
+        .and_then(|d| d.client.as_ref())
+    {
+        download_queue.push(DownloadItem {
+            url: client_dl.url.clone(),
+            dest: client_jar_path.clone(),
+            sha1: client_dl.sha1.clone(),
+            sha256: None,
+            size: client_dl.size,
+        });
+    }
+
+    // 4. Download client + libraries
+    emit_status(&app, &instance_id, "downloading", None, Some("Downloading game files...".into()));
+    downloader
+        .download_batch(
+            &format!("libs-{}", instance_id),
+            &format!("Minecraft {} — Библиотеки", instance.mc_version),
+            "libraries",
+            download_queue,
+            settings.max_concurrent_downloads,
+            Some(progress_cb.clone()),
+        )
+        .await?;
+
+    // 5. Download asset index & asset objects
+    let mut game_assets_dir = paths.assets_dir().join("virtual").join("legacy");
+    let asset_index_id = version_json
+        .asset_index
+        .as_ref()
+        .map(|a| a.id.clone())
+        .or_else(|| version_json.assets.clone())
+        .unwrap_or_else(|| "legacy".to_string());
+
+    if let Some(asset_info) = &version_json.asset_index {
+        let index_path = paths
+            .assets_dir()
+            .join("indexes")
+            .join(format!("{}.json", asset_info.id));
+
+        downloader
+            .download_single(
+                &format!("asset-idx-{}", instance_id),
+                &format!("Minecraft {} — Индекс ассетов", instance.mc_version),
+                "assets-index",
+                DownloadItem {
+                    url: asset_info.url.clone(),
+                    dest: index_path.clone(),
+                    sha1: Some(asset_info.sha1.clone()),
+                    sha256: None,
+                    size: Some(asset_info.size),
+                },
+                Some(progress_cb.clone()),
+            )
+            .await?;
+
+        let raw_idx = fs::read(&index_path)?;
+        let asset_index: AssetIndexFile = serde_json::from_slice(&raw_idx)?;
+
+        let mut asset_items = Vec::with_capacity(asset_index.objects.len());
+        let mut seen_hashes = std::collections::HashSet::new();
+        for obj in asset_index.objects.values() {
+            if !seen_hashes.insert(obj.hash.clone()) {
+                continue;
+            }
+            let prefix = &obj.hash[0..2.min(obj.hash.len())];
+            let url = format!("{}/{}/{}", RESOURCES_BASE_URL, prefix, obj.hash);
+            let dest = paths
+                .assets_dir()
+                .join("objects")
+                .join(prefix)
+                .join(&obj.hash);
+            asset_items.push(DownloadItem {
+                url,
+                dest,
+                sha1: Some(obj.hash.clone()),
+                sha256: None,
+                size: Some(obj.size),
+            });
+        }
+
+        downloader
+            .download_batch(
+                &format!("assets-{}", instance_id),
+                &format!("Minecraft {} — Ассеты", instance.mc_version),
+                "assets",
+                asset_items,
+                settings.max_concurrent_downloads,
+                Some(progress_cb.clone()),
+            )
+            .await?;
+
+        if asset_index.r#virtual || asset_index.map_to_resources {
+            let inst_dir_path = PathBuf::from(&instance.dir_path);
+            game_assets_dir = prepare_legacy_assets(&asset_index, &paths, &inst_dir_path)?;
+        }
+    }
+
+    // 6. Extract natives safely
+    let inst_dir = PathBuf::from(&instance.dir_path);
+    instances::ensure_instance_layout(&inst_dir)?;
+    let natives_dir = inst_dir.join(format!("natives-{}", version_json.id));
+    extract_natives_safe(&resolved_libs.natives, &natives_dir)?;
+
+    // 7. Build classpath (libraries + client jar)
+    let mut classpath_entries = resolved_libs.classpath;
+    classpath_entries.push(client_jar_path);
+    let classpath_str = build_classpath_string(&classpath_entries);
+
+    // 8. Assemble JVM + Game arguments with placeholders
+    let min_mem = instance
+        .min_memory_mb
+        .unwrap_or(settings.default_min_memory_mb)
+        .max(128);
+    let max_mem = instance
+        .max_memory_mb
+        .unwrap_or(settings.default_max_memory_mb)
+        .max(min_mem);
+
+    let uuid_nodash = account.uuid.replace('-', "");
+    let mut vars: HashMap<&str, String> = HashMap::new();
+    vars.insert("auth_player_name", account.username.clone());
+    vars.insert("version_name", version_json.id.clone());
+    vars.insert("game_directory", inst_dir.to_string_lossy().to_string());
+    vars.insert("assets_root", paths.assets_dir().to_string_lossy().to_string());
+    vars.insert("game_assets", game_assets_dir.to_string_lossy().to_string());
+    vars.insert("assets_index_name", asset_index_id);
+    vars.insert("auth_uuid", uuid_nodash);
+    vars.insert("auth_access_token", "0".to_string()); // Offline mode token placeholder
+    vars.insert("clientid", "0".to_string());
+    vars.insert("auth_xuid", "0".to_string());
+    vars.insert("user_type", "legacy".to_string());
+    vars.insert("user_properties", "{}".to_string());
+    vars.insert(
+        "version_type",
+        version_json
+            .version_type
+            .clone()
+            .unwrap_or_else(|| "release".to_string()),
+    );
+    vars.insert("natives_directory", natives_dir.to_string_lossy().to_string());
+    vars.insert("launcher_name", "Supex".to_string());
+    vars.insert("launcher_version", env!("CARGO_PKG_VERSION").to_string());
+    vars.insert("classpath", classpath_str.clone());
+    vars.insert(
+        "classpath_separator",
+        if cfg!(windows) { ";" } else { ":" }.to_string(),
+    );
+    vars.insert(
+        "library_directory",
+        paths.libraries_dir().to_string_lossy().to_string(),
+    );
+    if let Some(w) = instance.window_width {
+        vars.insert("resolution_width", w.to_string());
+    }
+    if let Some(h) = instance.window_height {
+        vars.insert("resolution_height", h.to_string());
+    }
+
+    let mut final_args: Vec<String> = Vec::new();
+    // Memory & Log4Shell protection
+    final_args.push(format!("-Xms{}M", min_mem));
+    final_args.push(format!("-Xmx{}M", max_mem));
+    final_args.push("-Dlog4j2.formatMsgNoLookups=true".to_string());
+
+    // Custom JVM args (global + instance)
+    for a in &settings.default_jvm_args {
+        if !a.trim().is_empty() {
+            final_args.push(a.trim().to_string());
+        }
+    }
+    for a in &instance.jvm_args {
+        if !a.trim().is_empty() {
+            final_args.push(a.trim().to_string());
+        }
+    }
+
+    if let Some(arguments) = &version_json.arguments {
+        let jvm_args = versions::collect_arguments(&arguments.jvm, &rule_ctx);
+        for a in jvm_args {
+            final_args.push(substitute_placeholders(&a, &vars));
+        }
+        final_args.push(version_json.main_class.clone());
+
+        let game_args = versions::collect_arguments(&arguments.game, &rule_ctx);
+        for a in game_args {
+            final_args.push(substitute_placeholders(&a, &vars));
+        }
+    } else {
+        // Legacy format (1.7.10 - 1.12.2)
+        final_args.push(format!(
+            "-Djava.library.path={}",
+            natives_dir.to_string_lossy()
+        ));
+        final_args.push("-cp".to_string());
+        final_args.push(classpath_str);
+        final_args.push(version_json.main_class.clone());
+
+        if let Some(mc_args) = &version_json.minecraft_arguments {
+            for token in mc_args.split_whitespace() {
+                final_args.push(substitute_placeholders(token, &vars));
+            }
+        }
+        if has_custom_res {
+            if let (Some(w), Some(h)) = (instance.window_width, instance.window_height) {
+                final_args.push("--width".to_string());
+                final_args.push(w.to_string());
+                final_args.push("--height".to_string());
+                final_args.push(h.to_string());
+            }
+        }
+    }
+
+    if instance.fullscreen {
+        final_args.push("--fullscreen".to_string());
+    }
+
+    // 9. Spawn Minecraft process
+    emit_status(&app, &instance_id, "launching", None, None);
+    emit_log(
+        &app,
+        &instance_id,
+        "launcher",
+        format!(
+            "[Supex] Launching {} (mainClass: {})",
+            instance.mc_version, version_json.main_class
+        ),
+    );
+
+    let mut cmd = Command::new(&java_path);
+    cmd.current_dir(&inst_dir)
+        .args(&final_args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| AppError::Launch(format!("Failed to start Java process: {}", e)))?;
+
+    let pid = child.id();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (kill_tx, mut kill_rx) = oneshot::channel::<()>();
+
+    registry.insert(instance_id.clone(), pid, kill_tx);
+    let history_id = instances::record_launch_start(&db, &instance_id, Some(&account.id))?;
+    let started = Instant::now();
+
+    emit_status(&app, &instance_id, "running", None, None);
+
+    // Stream stdout
+    if let Some(out) = stdout {
+        let app_clone = app.clone();
+        let inst_id = instance_id.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(out).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                emit_log(&app_clone, &inst_id, "stdout", line);
+            }
+        });
+    }
+
+    // Stream stderr
+    if let Some(err) = stderr {
+        let app_clone = app.clone();
+        let inst_id = instance_id.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(err).lines();
+            while let Ok(Some(line)) = reader.next_line().await {
+                emit_log(&app_clone, &inst_id, "stderr", line);
+            }
+        });
+    }
+
+    // Monitor process exit or kill signal
+    let registry_clone = registry.clone();
+    let db_clone = db.clone();
+    let app_clone = app.clone();
+    let inst_id = instance_id.clone();
+    tokio::spawn(async move {
+        let exit_code = tokio::select! {
+            status_res = child.wait() => {
+                match status_res {
+                    Ok(status) => status.code(),
+                    Err(_) => Some(-1),
+                }
+            }
+            _ = &mut kill_rx => {
+                emit_log(&app_clone, &inst_id, "launcher", "[Supex] Force-killing Minecraft process...");
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+                Some(-9)
+            }
+        };
+
+        registry_clone.remove(&inst_id);
+        let elapsed = started.elapsed().as_secs() as i64;
+        let _ = instances::record_launch_end(&db_clone, &history_id, &inst_id, elapsed, exit_code);
+
+        let status_label = match exit_code {
+            Some(0) => "exited",
+            _ => "crashed",
+        };
+        emit_log(
+            &app_clone,
+            &inst_id,
+            "launcher",
+            format!(
+                "[Supex] Process exited with code {} ({}s played)",
+                exit_code.map(|c| c.to_string()).unwrap_or_else(|| "unknown".into()),
+                elapsed
+            ),
+        );
+        emit_status(&app_clone, &inst_id, status_label, exit_code, None);
+    });
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn substitutes_placeholders_and_detects_levels() {
+        let mut vars = HashMap::new();
+        vars.insert("auth_player_name", "Steve".to_string());
+        vars.insert("version_name", "1.21.4".to_string());
+        assert_eq!(
+            substitute_placeholders("--username=${auth_player_name}", &vars),
+            "--username=Steve"
+        );
+
+        assert_eq!(detect_log_level("[12:00:00] [main/INFO]: Starting", "stdout"), "INFO");
+        assert_eq!(detect_log_level("[12:00:00] [main/WARN]: Low memory", "stdout"), "WARN");
+        assert_eq!(detect_log_level("[12:00:00] [main/ERROR]: Crash!", "stdout"), "ERROR");
+        assert_eq!(detect_log_level("java.lang.OutOfMemoryError: Java heap", "stderr"), "FATAL");
+    }
+}
