@@ -28,20 +28,6 @@ function formatPlaytime(seconds: number, locale: string): string {
   return locale === "ru" ? `${hrs} ч` : `${hrs}h`;
 }
 
-function cardToneForLoader(loader: string): string {
-  switch (loader.toLowerCase()) {
-    case "fabric":
-      return "glow-card-blue";
-    case "forge":
-    case "neoforge":
-      return "glow-card-amber";
-    case "quilt":
-      return "glow-card-violet";
-    default:
-      return "glow-card-emerald";
-  }
-}
-
 function pillToneForLoader(loader: string): string {
   switch (loader.toLowerCase()) {
     case "fabric":
