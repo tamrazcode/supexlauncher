@@ -24,6 +24,7 @@ import {
   Scale,
   Server,
   ShieldCheck,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -31,6 +32,7 @@ import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { RichMarkdown } from "../components/RichMarkdown";
+import { findInstalledResource } from "../lib/marketplaceMatch";
 import type { ResourceKind } from "../lib/types";
 
 function formatShortNumber(n: number): string {
@@ -88,12 +90,14 @@ export function MarketplaceProjectPage() {
   const openInstance = useAppStore((s) => s.openInstance);
   const pushToast = useAppStore((s) => s.pushToast);
   const removeToast = useAppStore((s) => s.removeToast);
+  const targetInstanceId = useAppStore((s) => s.marketplaceTargetInstanceId);
+  const setTargetInstanceId = useAppStore((s) => s.setMarketplaceTargetInstanceId);
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<"description" | "gallery" | "versions">("description");
-  const [targetInstanceId, setTargetInstanceId] = useState<string>("");
   const [modpackName, setModpackName] = useState<string>("");
   const [installingVersionId, setInstallingVersionId] = useState<string | null>(null);
+  const [deletingInstalled, setDeletingInstalled] = useState(false);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [showAllVersions, setShowAllVersions] = useState(false);
 
@@ -140,6 +144,47 @@ export function MarketplaceProjectPage() {
     if (pt === "datapack") return "datapack";
     return "mod";
   }, [details?.projectType, selected?.projectType]);
+
+  const installedResourcesQuery = useQuery({
+    queryKey: ["instance-resources", targetInstance?.id, resourceKind],
+    queryFn: () =>
+      targetInstance
+        ? api.listInstanceResources(targetInstance.id, resourceKind)
+        : [],
+    enabled: Boolean(targetInstance && !isModpack),
+  });
+
+  const installedMatch = useMemo(() => {
+    if (!details || isModpack) return undefined;
+    return findInstalledResource(installedResourcesQuery.data ?? [], {
+      slug: details.slug,
+      title: details.title,
+    });
+  }, [details, isModpack, installedResourcesQuery.data]);
+
+  const handleDeleteInstalled = async () => {
+    if (!installedMatch || !targetInstance || !details) return;
+    setDeletingInstalled(true);
+    try {
+      await api.deleteInstanceResource(installedMatch.path);
+      await queryClient.invalidateQueries({
+        queryKey: ["instance-resources", targetInstance.id],
+      });
+      pushToast({
+        type: "info",
+        title: `Удалено: ${details.title}`,
+        description: `Инстанс «${targetInstance.name}»`,
+      });
+    } catch (e) {
+      pushToast({
+        type: "error",
+        title: "Ошибка удаления",
+        description: formatError(e),
+      });
+    } finally {
+      setDeletingInstalled(false);
+    }
+  };
 
   if (!selected) {
     return (
@@ -339,7 +384,7 @@ export function MarketplaceProjectPage() {
               </div>
             </div>
 
-            {/* Install CTA */}
+            {/* Install / Installed + Delete CTA */}
             <div className="relative z-10 flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-2.5 shrink-0">
               {isModpack && (
                 <input
@@ -349,19 +394,45 @@ export function MarketplaceProjectPage() {
                   className="px-3.5 py-2 text-xs rounded-full bg-black/50 border border-white/15 text-white placeholder:text-zinc-500 focus:outline-none w-56"
                 />
               )}
-              <button
-                type="button"
-                disabled={installingVersionId !== null}
-                onClick={() => handleInstall(null)}
-                className="btn-luminous px-6 py-2.5 text-xs"
-              >
-                {installingVersionId === "latest" ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Download className="w-4 h-4" />
-                )}
-                {isModpack ? "Установить модпак" : "Скачать последнюю"}
-              </button>
+              {installedMatch && !isModpack ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-zinc-700/50 border border-white/10 text-zinc-400 text-xs font-semibold cursor-not-allowed"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    Установлено
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingInstalled}
+                    onClick={handleDeleteInstalled}
+                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 text-xs font-semibold transition cursor-pointer"
+                  >
+                    {deletingInstalled ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-4 h-4" />
+                    )}
+                    Удалить
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={installingVersionId !== null}
+                  onClick={() => handleInstall(null)}
+                  className="group btn-luminous px-6 py-2.5 text-xs"
+                >
+                  {installingVersionId === "latest" ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4 icon-bounce-hover" />
+                  )}
+                  {isModpack ? "Установить модпак" : "Скачать последнюю"}
+                </button>
+              )}
             </div>
           </div>
 

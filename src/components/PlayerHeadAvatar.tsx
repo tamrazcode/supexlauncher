@@ -28,9 +28,9 @@ function renderHeadToDataUrl(url: string): Promise<string> {
 
         // Scale unit (8px on a standard 64px wide skin; scales cleanly for 128px+ HD skins)
         const unit = img.width / 8;
-        // Base face layer (8, 8, 8, 8)
-        ctx.drawImage(img, unit, unit, unit, unit, 3, 3, outSize - 6, outSize - 6);
-        // Outer hat/hair layer (40, 8, 8, 8) slightly larger for 3D depth
+        // Base face layer (8, 8, 8, 8) — full edge-to-edge bleed with exact 1:1 proportions
+        ctx.drawImage(img, unit, unit, unit, unit, 0, 0, outSize, outSize);
+        // Outer hat/hair layer (40, 8, 8, 8) overlaid edge-to-edge cleanly
         ctx.drawImage(img, unit * 5, unit, unit, unit, 0, 0, outSize, outSize);
 
         const dataUrl = canvas.toDataURL("image/png");
@@ -83,17 +83,19 @@ export function PlayerHeadAvatar({
   return (
     <div
       style={{ width: size, height: size }}
-      className={`rounded-xl overflow-hidden bg-zinc-900 border border-white/15 flex items-center justify-center shrink-0 shadow-md ${className}`}
+      className={`rounded-xl overflow-hidden bg-zinc-900 border border-white/15 flex items-center justify-center shrink-0 ${className}`}
     >
       {headUrl ? (
         <img
           src={headUrl}
           alt={username}
           style={{ imageRendering: "pixelated" }}
-          className="w-full h-full object-cover"
+          className="w-full h-full object-cover scale-[1.03]"
         />
       ) : (
-        <span className="text-xs font-bold text-emerald-300">{initial}</span>
+        <span className="text-xs font-bold" style={{ color: "var(--accent-400)" }}>
+          {initial}
+        </span>
       )}
     </div>
   );

@@ -329,6 +329,16 @@
     0 16px 36px -18px rgba(59, 130, 246, 0.35);
 }
 
+.glow-card-blue:hover {
+  border-color: rgba(96, 165, 250, 0.52);
+  box-shadow:
+    inset 0 -42px 52px -20px rgba(37, 99, 235, 0.78),
+    inset 0 -16px 24px -8px rgba(102, 148, 255, 0.68),
+    inset 0 -2px 8px -1px rgba(255, 255, 255, 0.58),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    0 20px 44px -16px rgba(59, 130, 246, 0.52);
+}
+
 .glow-card-amber {
   border-color: rgba(251, 146, 60, 0.25);
   box-shadow:
@@ -339,6 +349,16 @@
     0 16px 36px -18px rgba(234, 88, 12, 0.35);
 }
 
+.glow-card-amber:hover {
+  border-color: rgba(251, 146, 60, 0.54);
+  box-shadow:
+    inset 0 -42px 52px -20px rgba(234, 88, 12, 0.78),
+    inset 0 -16px 24px -8px rgba(251, 146, 60, 0.68),
+    inset 0 -2px 8px -1px rgba(255, 237, 213, 0.58),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    0 20px 44px -16px rgba(234, 88, 12, 0.52);
+}
+
 .glow-card-violet {
   border-color: rgba(167, 139, 250, 0.25);
   box-shadow:
@@ -347,6 +367,16 @@
     inset 0 -2px 7px -1px rgba(255, 255, 255, 0.45),
     inset 0 1px 1px rgba(255, 255, 255, 0.12),
     0 16px 36px -18px rgba(139, 92, 246, 0.35);
+}
+
+.glow-card-violet:hover {
+  border-color: rgba(167, 139, 250, 0.54);
+  box-shadow:
+    inset 0 -42px 52px -20px rgba(124, 58, 237, 0.78),
+    inset 0 -16px 24px -8px rgba(167, 139, 250, 0.68),
+    inset 0 -2px 8px -1px rgba(255, 255, 255, 0.58),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18),
+    0 20px 44px -16px rgba(139, 92, 246, 0.52);
 }
 
 /* Clean status pills (no muddy inner/outer neon bloom) */

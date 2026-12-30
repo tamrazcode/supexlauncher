@@ -2,15 +2,18 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Boxes,
+  Check,
   Download,
   ExternalLink,
   Loader2,
   Package,
   Search,
+  Trash2,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { findInstalledResource } from "../lib/marketplaceMatch";
 import type { ResourceKind } from "../lib/types";
 
 const PROJECT_TABS = [
@@ -29,6 +32,8 @@ export function MarketplacePage() {
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
   const marketplacePreset = useAppStore((s) => s.marketplacePreset);
   const clearMarketplacePreset = useAppStore((s) => s.clearMarketplacePreset);
+  const targetInstanceId = useAppStore((s) => s.marketplaceTargetInstanceId);
+  const setTargetInstanceId = useAppStore((s) => s.setMarketplaceTargetInstanceId);
   const queryClient = useQueryClient();
 
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
@@ -38,10 +43,8 @@ export function MarketplacePage() {
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [sort, setSort] = useState("relevance");
-  const [targetInstanceId, setTargetInstanceId] = useState<string>(
-    marketplacePreset?.instanceId ?? ""
-  );
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   useEffect(() => {
     if (marketplacePreset) {
@@ -49,7 +52,7 @@ export function MarketplacePage() {
       setTargetInstanceId(marketplacePreset.instanceId);
       clearMarketplacePreset();
     }
-  }, [marketplacePreset, clearMarketplacePreset]);
+  }, [marketplacePreset, clearMarketplacePreset, setTargetInstanceId]);
 
   const settingsQuery = useQuery({
     queryKey: ["app-settings"],
@@ -67,6 +70,48 @@ export function MarketplacePage() {
     (instancesQuery.data ?? []).find((i) => i.id === targetInstanceId) ??
     instancesQuery.data?.[0] ??
     null;
+
+  const activeKind: ResourceKind =
+    PROJECT_TABS.find((t) => t.id === projectType)?.kind ?? "mod";
+
+  const installedResourcesQuery = useQuery({
+    queryKey: ["instance-resources", targetInstance?.id, activeKind],
+    queryFn: () =>
+      targetInstance
+        ? api.listInstanceResources(targetInstance.id, activeKind)
+        : [],
+    enabled: Boolean(targetInstance && projectType !== "modpack"),
+  });
+
+  const handleDeleteInstalled = async (
+    e: React.MouseEvent,
+    projectId: string,
+    title: string,
+    filePath: string
+  ) => {
+    e.stopPropagation();
+    if (!targetInstance) return;
+    setDeletingId(projectId);
+    try {
+      await api.deleteInstanceResource(filePath);
+      await queryClient.invalidateQueries({
+        queryKey: ["instance-resources", targetInstance.id],
+      });
+      pushToast({
+        type: "info",
+        title: `Удалено: ${title}`,
+        description: `Инстанс «${targetInstance.name}»`,
+      });
+    } catch (err) {
+      pushToast({
+        type: "error",
+        title: `Ошибка удаления «${title}»`,
+        description: formatError(err),
+      });
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const searchQuery = useQuery({
     queryKey: [
@@ -387,30 +432,72 @@ export function MarketplacePage() {
                         onClick={(e) =>
                           handleInstallModpack(e, proj.id, proj.title, proj.iconUrl)
                         }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
+                        className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
                       >
                         {installingId === proj.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <Download className="w-3.5 h-3.5" />
+                          <Download className="w-3.5 h-3.5 icon-bounce-hover" />
                         )}
                         Установить
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={installingId === proj.id}
-                        onClick={(e) => handleInstallResource(e, proj.id, proj.title)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
-                      >
-                        {installingId === proj.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5" />
-                        )}
-                        Установить
-                      </button>
-                    )}
+                    ) : (() => {
+                      const installedMatch = findInstalledResource(
+                        installedResourcesQuery.data ?? [],
+                        { slug: proj.slug, title: proj.title }
+                      );
+                      if (installedMatch) {
+                        return (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-700/50 border border-white/10 text-zinc-400 text-xs font-semibold cursor-not-allowed"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              Установлено
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingId === proj.id}
+                              onClick={(e) =>
+                                handleDeleteInstalled(
+                                  e,
+                                  proj.id,
+                                  proj.title,
+                                  installedMatch.path
+                                )
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 text-xs font-semibold transition cursor-pointer"
+                              title="Удалить из инстанса"
+                            >
+                              {deletingId === proj.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" />
+                              )}
+                              Удалить
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          disabled={installingId === proj.id}
+                          onClick={(e) => handleInstallResource(e, proj.id, proj.title)}
+                          className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
+                        >
+                          {installingId === proj.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 icon-bounce-hover" />
+                          )}
+                          Установить
+                        </button>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

@@ -59,6 +59,7 @@ interface AppStore {
   selectedInstanceId: string | null;
   selectedProject: MarketplaceSelection | null;
   marketplacePreset: MarketplacePreset | null;
+  marketplaceTargetInstanceId: string;
   detailTab: DetailTabId;
   createModalOpen: boolean;
   locale: "ru" | "en";
@@ -72,6 +73,7 @@ interface AppStore {
   openInstance: (id: string, tab?: DetailTabId) => void;
   openMarketplaceProject: (sel: MarketplaceSelection) => void;
   openMarketplaceForInstance: (instanceId: string, projectType: string) => void;
+  setMarketplaceTargetInstanceId: (instanceId: string) => void;
   clearMarketplacePreset: () => void;
   setDetailTab: (tab: DetailTabId) => void;
   setCreateModalOpen: (open: boolean) => void;
@@ -93,6 +95,7 @@ export const useAppStore = create<AppStore>((set) => ({
   selectedInstanceId: null,
   selectedProject: null,
   marketplacePreset: null,
+  marketplaceTargetInstanceId: "",
   detailTab: "overview",
   createModalOpen: false,
   locale: "ru",
@@ -110,8 +113,11 @@ export const useAppStore = create<AppStore>((set) => ({
   openMarketplaceForInstance: (instanceId, projectType) =>
     set({
       page: "marketplace",
+      marketplaceTargetInstanceId: instanceId,
       marketplacePreset: { instanceId, projectType },
     }),
+  setMarketplaceTargetInstanceId: (marketplaceTargetInstanceId) =>
+    set({ marketplaceTargetInstanceId }),
   clearMarketplacePreset: () => set({ marketplacePreset: null }),
   setDetailTab: (detailTab) => set({ detailTab }),
   setCreateModalOpen: (createModalOpen) => set({ createModalOpen }),
