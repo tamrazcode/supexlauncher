@@ -36,11 +36,11 @@ jobs:
       - name: Build frontend
         run: pnpm build
 
-      - name: Build Supex main binary (release)
-        run: cargo build --release --manifest-path src-tauri/Cargo.toml
+      - name: Build Supex main binary (release with embedded frontend)
+        run: cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml
 
       - name: Build custom dark Supex-Setup installer (release)
-        run: cargo build --release --manifest-path installer/src-tauri/Cargo.toml
+        run: cargo build --release --features custom-protocol --manifest-path installer/src-tauri/Cargo.toml
 
       - name: Prepare release assets
         shell: pwsh

@@ -1,9 +1,12 @@
 [package]
 name = "supex"
-version = "0.1.0"
+version = "0.1.1"
 description = "Supex — Universal Minecraft Launcher"
 authors = ["Supex Team"]
 edition = "2021"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
 
 [lib]
 name = "supex_lib"

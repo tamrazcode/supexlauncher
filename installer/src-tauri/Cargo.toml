@@ -1,9 +1,12 @@
 [package]
 name = "supex-setup"
-version = "0.1.0"
+version = "0.1.1"
 description = "Supex Launcher — Custom Setup Wizard"
 authors = ["Supex Team"]
 edition = "2021"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
