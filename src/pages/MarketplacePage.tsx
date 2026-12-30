@@ -247,9 +247,10 @@ export function MarketplacePage() {
               onClick={() => setSource(src)}
               className={`px-3.5 py-1 rounded-full text-xs font-semibold capitalize transition cursor-pointer ${
                 source === src
-                  ? "bg-emerald-500 text-zinc-950"
+                  ? "text-zinc-950"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
+              style={source === src ? { backgroundColor: "var(--accent-500)" } : undefined}
             >
               {src}
             </button>

@@ -194,7 +194,7 @@ export function CreateInstanceModal() {
                   onClick={() => setVersionFilter(tab.id)}
                   className={`px-2.5 py-1 text-xs rounded-lg border transition cursor-pointer ${
                     versionFilter === tab.id
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                      ? "accent-active"
                       : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -233,7 +233,7 @@ export function CreateInstanceModal() {
                       onClick={() => setSelectedVersion(v.id)}
                       className={`w-full flex items-center justify-between px-3 py-2 text-left text-xs transition cursor-pointer ${
                         selected
-                          ? "bg-emerald-500/15 text-emerald-200"
+                          ? "accent-active"
                           : "hover:bg-zinc-900 text-zinc-300"
                       }`}
                     >
@@ -271,7 +271,7 @@ export function CreateInstanceModal() {
                   }}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition cursor-pointer ${
                     loaderType === l.id
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                      ? "accent-active"
                       : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
                   }`}
                 >
@@ -314,7 +314,9 @@ export function CreateInstanceModal() {
               <span className="text-zinc-400 font-medium">
                 {t.createModal.memory}
               </span>
-              <span className="font-mono text-emerald-300">{maxMemoryMb} MB</span>
+              <span className="font-mono" style={{ color: "var(--accent-400)" }}>
+                {maxMemoryMb} MB
+              </span>
             </div>
             <input
               type="range"
@@ -323,7 +325,7 @@ export function CreateInstanceModal() {
               step={512}
               value={maxMemoryMb}
               onChange={(e) => setMaxMemoryMb(Number(e.target.value))}
-              className="w-full accent-emerald-500"
+              className="w-full"
             />
           </div>
         </div>

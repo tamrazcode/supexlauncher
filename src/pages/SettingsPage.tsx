@@ -207,10 +207,10 @@ export function SettingsPage() {
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition cursor-pointer ${
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-semibold border transition cursor-pointer ${
                   active
-                    ? "bg-emerald-500/12 border border-emerald-400/35 text-emerald-200 shadow-[inset_0_0_16px_rgba(16,185,129,0.25)]"
-                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent"
+                    ? "accent-active"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border-transparent"
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -235,6 +235,9 @@ export function SettingsPage() {
                       const next = { ...draft, theme };
                       setDraft(next);
                       applyThemeAndAccent(next.theme, next.accentColor);
+                      api.updateAppSettings(next).then((saved) => {
+                        queryClient.setQueryData(["app-settings"], saved);
+                      });
                     }}
                     options={[
                       { value: "dark", label: "Тёмная (Obsidian)" },
@@ -275,6 +278,9 @@ export function SettingsPage() {
                         const next = { ...draft, accentColor: a.id };
                         setDraft(next);
                         applyThemeAndAccent(next.theme, next.accentColor);
+                        api.updateAppSettings(next).then((saved) => {
+                          queryClient.setQueryData(["app-settings"], saved);
+                        });
                       }}
                       className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium transition cursor-pointer ${
                         draft.accentColor === a.id
@@ -321,7 +327,7 @@ export function SettingsPage() {
                   <div>
                     <div className="flex justify-between text-xs mb-1">
                       <span className="text-zinc-400">Размытие фона (Blur)</span>
-                      <span className="font-mono text-emerald-300">
+                      <span className="font-mono" style={{ color: "var(--accent-400)" }}>
                         {draft.backgroundBlur} px
                       </span>
                     </div>
@@ -333,13 +339,13 @@ export function SettingsPage() {
                       onChange={(e) =>
                         setDraft({ ...draft, backgroundBlur: Number(e.target.value) })
                       }
-                      className="w-full accent-emerald-500"
+                      className="w-full"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-xs mb-1">
                       <span className="text-zinc-400">Затемнение (Dim)</span>
-                      <span className="font-mono text-emerald-300">
+                      <span className="font-mono" style={{ color: "var(--accent-400)" }}>
                         {draft.backgroundDim}%
                       </span>
                     </div>
@@ -351,7 +357,7 @@ export function SettingsPage() {
                       onChange={(e) =>
                         setDraft({ ...draft, backgroundDim: Number(e.target.value) })
                       }
-                      className="w-full accent-emerald-500"
+                      className="w-full"
                     />
                   </div>
                 </div>
@@ -466,7 +472,10 @@ export function SettingsPage() {
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-emerald-300 font-mono">
+                        <span
+                          className="text-xs font-bold font-mono"
+                          style={{ color: "var(--accent-400)" }}
+                        >
                           Java {rt.majorVersion}
                         </span>
                         <span className="text-xs text-zinc-300 font-mono">
@@ -491,7 +500,7 @@ export function SettingsPage() {
                 <div>
                   <div className="flex justify-between text-xs mb-1.5">
                     <span className="text-zinc-400">{t.settings.defaultRam}</span>
-                    <span className="font-mono text-emerald-300">
+                    <span className="font-mono" style={{ color: "var(--accent-400)" }}>
                       {draft.defaultMaxMemoryMb} MB
                       {sysInfoQuery.data && (
                         <span className="text-zinc-500">
@@ -510,7 +519,7 @@ export function SettingsPage() {
                     onChange={(e) =>
                       setDraft({ ...draft, defaultMaxMemoryMb: Number(e.target.value) })
                     }
-                    className="w-full accent-emerald-500"
+                    className="w-full"
                   />
                 </div>
 
@@ -544,7 +553,7 @@ export function SettingsPage() {
               <div>
                 <div className="flex justify-between text-xs mb-1.5">
                   <span className="text-zinc-400">{t.settings.maxDownloads}</span>
-                  <span className="font-mono text-emerald-300">
+                  <span className="font-mono" style={{ color: "var(--accent-400)" }}>
                     {draft.maxConcurrentDownloads} потоков
                   </span>
                 </div>
@@ -559,7 +568,7 @@ export function SettingsPage() {
                       maxConcurrentDownloads: Number(e.target.value),
                     })
                   }
-                  className="w-full accent-emerald-500"
+                  className="w-full"
                 />
               </div>
 

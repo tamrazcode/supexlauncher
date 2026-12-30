@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 interface TooltipProps {
   label: string;
@@ -13,31 +14,65 @@ export function Tooltip({
   side = "right",
   enabled = true,
 }: TooltipProps) {
-  const [visible, setVisible] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
   if (!enabled) return <>{children}</>;
 
-  const posClass =
+  const show = () => {
+    const rect = wrapRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    if (side === "right") {
+      setPos({
+        top: rect.top + rect.height / 2,
+        left: rect.right + 10,
+      });
+    } else if (side === "top") {
+      setPos({
+        top: rect.top - 8,
+        left: rect.left + rect.width / 2,
+      });
+    } else {
+      setPos({
+        top: rect.bottom + 8,
+        left: rect.left + rect.width / 2,
+      });
+    }
+  };
+
+  const hide = () => setPos(null);
+
+  const transform =
     side === "right"
-      ? "left-full top-1/2 -translate-y-1/2 ml-2.5"
+      ? "translateY(-50%)"
       : side === "top"
-        ? "bottom-full left-1/2 -translate-x-1/2 mb-2"
-        : "top-full left-1/2 -translate-x-1/2 mt-2";
+        ? "translate(-50%, -100%)"
+        : "translateX(-50%)";
 
   return (
     <div
-      className="relative inline-flex"
-      onMouseEnter={() => setVisible(true)}
-      onMouseLeave={() => setVisible(false)}
+      ref={wrapRef}
+      className="inline-flex"
+      onMouseEnter={show}
+      onMouseLeave={hide}
+      onMouseDown={hide}
     >
       {children}
-      {visible && (
-        <div
-          className={`pointer-events-none absolute z-[85] ${posClass} whitespace-nowrap px-2.5 py-1 rounded-lg bg-[#0d0f14] border border-white/15 text-[11px] font-medium text-zinc-100 shadow-xl`}
-        >
-          {label}
-        </div>
-      )}
+      {pos &&
+        createPortal(
+          <div
+            style={{
+              position: "fixed",
+              top: pos.top,
+              left: pos.left,
+              transform,
+            }}
+            className="pointer-events-none z-[120] whitespace-nowrap px-3 py-1.5 rounded-xl bg-[#0c0e13]/95 border border-white/15 text-[11px] font-semibold text-zinc-100 shadow-2xl backdrop-blur-md"
+          >
+            {label}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

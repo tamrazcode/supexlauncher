@@ -364,9 +364,14 @@ export function MarketplaceProjectPage() {
                   onClick={() => setTab(item.id)}
                   className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold border-b-2 transition cursor-pointer ${
                     tab === item.id
-                      ? "border-emerald-400 text-emerald-300"
+                      ? ""
                       : "border-transparent text-zinc-400 hover:text-white"
                   }`}
+                  style={
+                    tab === item.id
+                      ? { borderColor: "var(--accent-400)", color: "var(--accent-400)" }
+                      : undefined
+                  }
                 >
                   <Icon className="w-3.5 h-3.5" />
                   {item.label}

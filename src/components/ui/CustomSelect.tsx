@@ -152,7 +152,7 @@ export function CustomSelect({
                       }}
                       className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-left text-xs transition cursor-pointer ${
                         active
-                          ? "bg-emerald-500/15 text-emerald-200 border border-emerald-500/30"
+                          ? "accent-active border"
                           : "text-zinc-200 hover:bg-white/[0.06] border border-transparent"
                       }`}
                     >
@@ -167,7 +167,12 @@ export function CustomSelect({
                           )}
                         </div>
                       </div>
-                      {active && <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                      {active && (
+                        <Check
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={{ color: "var(--accent-400)" }}
+                        />
+                      )}
                     </button>
                   );
                 })

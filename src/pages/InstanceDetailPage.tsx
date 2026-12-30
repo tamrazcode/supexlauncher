@@ -373,9 +373,14 @@ export function InstanceDetailPage() {
           <button
             key={tab.id}
             onClick={() => setDetailTab(tab.id)}
+            style={
+              detailTab === tab.id
+                ? { borderColor: "var(--accent-400)", color: "var(--accent-400)" }
+                : undefined
+            }
             className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
               detailTab === tab.id
-                ? "border-emerald-500 text-emerald-300"
+                ? ""
                 : "border-transparent text-zinc-400 hover:text-zinc-200"
             }`}
           >
@@ -859,13 +864,15 @@ export function InstanceDetailPage() {
                 step={256}
                 value={minMem}
                 onChange={(e) => setMinMem(Number(e.target.value))}
-                className="w-full accent-emerald-500"
+                className="w-full"
               />
             </div>
             <div>
               <div className="flex justify-between text-xs mb-1">
                 <span className="text-zinc-400">Max RAM (-Xmx)</span>
-                <span className="font-mono text-emerald-300">{maxMem} MB</span>
+                <span className="font-mono" style={{ color: "var(--accent-400)" }}>
+                  {maxMem} MB
+                </span>
               </div>
               <input
                 type="range"
@@ -874,7 +881,7 @@ export function InstanceDetailPage() {
                 step={512}
                 value={maxMem}
                 onChange={(e) => setMaxMem(Number(e.target.value))}
-                className="w-full accent-emerald-500"
+                className="w-full"
               />
             </div>
           </div>
@@ -917,7 +924,7 @@ export function InstanceDetailPage() {
                 type="checkbox"
                 checked={fullscreen}
                 onChange={(e) => setFullscreen(e.target.checked)}
-                className="accent-emerald-500"
+                style={{ accentColor: "var(--accent-500)" }}
               />
               {t.detail.fullscreen}
             </label>

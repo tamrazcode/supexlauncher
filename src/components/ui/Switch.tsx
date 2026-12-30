@@ -21,10 +21,17 @@ export function Switch({ checked, onChange, label, description }: SwitchProps) {
         role="switch"
         aria-checked={checked}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition cursor-pointer ${
+        style={
           checked
-            ? "bg-emerald-500/35 border-emerald-400/60 shadow-[inset_0_0_12px_rgba(16,185,129,0.5)]"
-            : "bg-white/[0.06] border-white/15"
+            ? {
+                backgroundColor: "rgba(var(--accent-rgb), 0.35)",
+                borderColor: "rgba(var(--accent-rgb), 0.7)",
+                boxShadow: "inset 0 0 12px rgba(var(--accent-rgb), 0.55)",
+              }
+            : undefined
+        }
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition cursor-pointer ${
+          checked ? "" : "bg-white/[0.06] border-white/15"
         }`}
       >
         <span

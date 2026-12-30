@@ -274,9 +274,18 @@ export function AccountsPage() {
                   onClick={() => setAuthTab(tab.id)}
                   className={`flex-1 px-4 py-3 text-xs font-semibold border-b-2 transition cursor-pointer ${
                     authTab === tab.id
-                      ? "border-emerald-500 text-emerald-300 bg-emerald-500/5"
+                      ? ""
                       : "border-transparent text-zinc-400 hover:text-zinc-200"
                   }`}
+                  style={
+                    authTab === tab.id
+                      ? {
+                          borderColor: "var(--accent-500)",
+                          color: "var(--accent-400)",
+                          backgroundColor: "rgba(var(--accent-rgb), 0.08)",
+                        }
+                      : undefined
+                  }
                 >
                   {tab.label}
                 </button>
