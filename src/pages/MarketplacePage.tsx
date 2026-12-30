@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Boxes,
@@ -27,15 +27,29 @@ export function MarketplacePage() {
   const removeToast = useAppStore((s) => s.removeToast);
   const openInstance = useAppStore((s) => s.openInstance);
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
+  const marketplacePreset = useAppStore((s) => s.marketplacePreset);
+  const clearMarketplacePreset = useAppStore((s) => s.clearMarketplacePreset);
   const queryClient = useQueryClient();
 
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
-  const [projectType, setProjectType] = useState<string>("mod");
+  const [projectType, setProjectType] = useState<string>(
+    marketplacePreset?.projectType ?? "mod"
+  );
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [sort, setSort] = useState("relevance");
-  const [targetInstanceId, setTargetInstanceId] = useState<string>("");
+  const [targetInstanceId, setTargetInstanceId] = useState<string>(
+    marketplacePreset?.instanceId ?? ""
+  );
   const [installingId, setInstallingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (marketplacePreset) {
+      setProjectType(marketplacePreset.projectType);
+      setTargetInstanceId(marketplacePreset.instanceId);
+      clearMarketplacePreset();
+    }
+  }, [marketplacePreset, clearMarketplacePreset]);
 
   const settingsQuery = useQuery({
     queryKey: ["app-settings"],

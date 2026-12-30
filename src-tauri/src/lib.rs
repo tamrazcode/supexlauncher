@@ -19,6 +19,9 @@ use config::LauncherPaths;
 use db::Database;
 use downloader::{Downloader, TaskManager};
 use launcher::ProcessRegistry;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 pub struct AppState {
     pub paths: LauncherPaths,
@@ -58,6 +61,150 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(state)
+        .setup(|app| {
+            let handle = app.handle();
+            let show_item = MenuItem::with_id(handle, "tray_show", "Показать лаунчер", true, None::<&str>)?;
+            let hide_item = MenuItem::with_id(handle, "tray_hide", "Скрыть в трей", true, None::<&str>)?;
+            let sep1 = PredefinedMenuItem::separator(handle)?;
+
+            // Dynamic Instances submenu
+            let app_state = app.state::<AppState>();
+            let inst_list = instances::list_instances(&app_state.db, &app_state.paths).unwrap_or_default();
+            let mut inst_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
+            for inst in inst_list.iter().take(12) {
+                let label = format!("{} ({})", inst.name, inst.mc_version);
+                if let Ok(mi) = MenuItem::with_id(
+                    handle,
+                    format!("tray_inst:{}", inst.id),
+                    label,
+                    true,
+                    None::<&str>,
+                ) {
+                    inst_items.push(mi);
+                }
+            }
+            let inst_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = inst_items
+                .iter()
+                .map(|m| m as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+                .collect();
+            let instances_submenu = if inst_refs.is_empty() {
+                let empty_item = MenuItem::with_id(handle, "tray_no_inst", "Нет сборок", false, None::<&str>)?;
+                Submenu::with_items(handle, "Инстансы", true, &[&empty_item])?
+            } else {
+                Submenu::with_items(handle, "Инстансы", true, &inst_refs)?
+            };
+
+            let marketplace_item = MenuItem::with_id(handle, "tray_marketplace", "Маркетплейс", true, None::<&str>)?;
+            let lan_item = MenuItem::with_id(handle, "tray_lan", "Сетевая игра / LAN", true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(handle, "tray_settings", "Настройки", true, None::<&str>)?;
+            let sep2 = PredefinedMenuItem::separator(handle)?;
+            let updates_item = MenuItem::with_id(handle, "tray_updates", "Проверить обновления", true, None::<&str>)?;
+            let data_dir_item = MenuItem::with_id(handle, "tray_data_dir", "Открыть папку данных", true, None::<&str>)?;
+            let sep3 = PredefinedMenuItem::separator(handle)?;
+            let restart_item = MenuItem::with_id(handle, "tray_restart", "Перезапуск", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(handle, "tray_quit", "Выход", true, None::<&str>)?;
+
+            let tray_menu = Menu::with_items(
+                handle,
+                &[
+                    &show_item,
+                    &hide_item,
+                    &sep1,
+                    &instances_submenu,
+                    &marketplace_item,
+                    &lan_item,
+                    &settings_item,
+                    &sep2,
+                    &updates_item,
+                    &data_dir_item,
+                    &sep3,
+                    &restart_item,
+                    &quit_item,
+                ],
+            )?;
+
+            let show_main_window = |app_handle: &tauri::AppHandle| {
+                if let Some(win) = app_handle.get_webview_window("main") {
+                    let _ = win.unminimize();
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
+            };
+
+            let mut tray_builder = TrayIconBuilder::with_id("supex-tray")
+                .menu(&tray_menu)
+                .tooltip("Supex Launcher")
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(move |tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                })
+                .on_menu_event(move |app_handle, event| {
+                    let id = event.id().as_ref();
+                    if id == "tray_show" {
+                        show_main_window(app_handle);
+                    } else if id == "tray_hide" {
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
+                    } else if let Some(inst_id) = id.strip_prefix("tray_inst:") {
+                        show_main_window(app_handle);
+                        let _ = app_handle.emit(
+                            "tray://navigate",
+                            serde_json::json!({ "page": "instance-detail", "instanceId": inst_id }),
+                        );
+                    } else if id == "tray_marketplace" {
+                        show_main_window(app_handle);
+                        let _ = app_handle.emit(
+                            "tray://navigate",
+                            serde_json::json!({ "page": "marketplace" }),
+                        );
+                    } else if id == "tray_lan" {
+                        show_main_window(app_handle);
+                        let _ = app_handle.emit(
+                            "tray://navigate",
+                            serde_json::json!({ "page": "lan" }),
+                        );
+                    } else if id == "tray_settings" {
+                        show_main_window(app_handle);
+                        let _ = app_handle.emit(
+                            "tray://navigate",
+                            serde_json::json!({ "page": "settings" }),
+                        );
+                    } else if id == "tray_updates" {
+                        show_main_window(app_handle);
+                        let _ = app_handle.emit("tray://check-updates", ());
+                    } else if id == "tray_data_dir" {
+                        let st = app_handle.state::<AppState>();
+                        let _ = commands::open_path_in_explorer(
+                            st.paths.root.to_string_lossy().to_string(),
+                        );
+                    } else if id == "tray_restart" {
+                        app_handle.restart();
+                    } else if id == "tray_quit" {
+                        app_handle.exit(0);
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            tray_builder.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                // Minimize to system tray instead of terminating, like XMCL/Steam/Discord
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_settings,
             commands::update_app_settings,

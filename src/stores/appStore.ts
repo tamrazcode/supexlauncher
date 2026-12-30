@@ -47,12 +47,18 @@ export interface MarketplaceSelection {
   projectType: string;
 }
 
+export interface MarketplacePreset {
+  instanceId: string;
+  projectType: string;
+}
+
 const MAX_LOGS_PER_INSTANCE = 8000;
 
 interface AppStore {
   page: PageId;
   selectedInstanceId: string | null;
   selectedProject: MarketplaceSelection | null;
+  marketplacePreset: MarketplacePreset | null;
   detailTab: DetailTabId;
   createModalOpen: boolean;
   locale: "ru" | "en";
@@ -65,6 +71,8 @@ interface AppStore {
   setPage: (page: PageId) => void;
   openInstance: (id: string, tab?: DetailTabId) => void;
   openMarketplaceProject: (sel: MarketplaceSelection) => void;
+  openMarketplaceForInstance: (instanceId: string, projectType: string) => void;
+  clearMarketplacePreset: () => void;
   setDetailTab: (tab: DetailTabId) => void;
   setCreateModalOpen: (open: boolean) => void;
   setLocale: (locale: "ru" | "en") => void;
@@ -84,6 +92,7 @@ export const useAppStore = create<AppStore>((set) => ({
   page: "home",
   selectedInstanceId: null,
   selectedProject: null,
+  marketplacePreset: null,
   detailTab: "overview",
   createModalOpen: false,
   locale: "ru",
@@ -98,6 +107,12 @@ export const useAppStore = create<AppStore>((set) => ({
     set({ page: "instance-detail", selectedInstanceId: id, detailTab: tab }),
   openMarketplaceProject: (selectedProject) =>
     set({ page: "marketplace-project", selectedProject }),
+  openMarketplaceForInstance: (instanceId, projectType) =>
+    set({
+      page: "marketplace",
+      marketplacePreset: { instanceId, projectType },
+    }),
+  clearMarketplacePreset: () => set({ marketplacePreset: null }),
   setDetailTab: (detailTab) => set({ detailTab }),
   setCreateModalOpen: (createModalOpen) => set({ createModalOpen }),
   setLocale: (locale) => set({ locale }),

@@ -67,7 +67,7 @@ export function Tooltip({
               left: pos.left,
               transform,
             }}
-            className="pointer-events-none z-[120] whitespace-nowrap px-3 py-1.5 rounded-xl bg-[#0c0e13]/95 border border-white/15 text-[11px] font-semibold text-zinc-100 shadow-2xl backdrop-blur-md"
+            className="pointer-events-none z-[120] whitespace-nowrap px-3 py-1.5 rounded-xl obsidian-modal text-[11px] font-semibold text-zinc-100 shadow-2xl backdrop-blur-md"
           >
             {label}
           </div>,

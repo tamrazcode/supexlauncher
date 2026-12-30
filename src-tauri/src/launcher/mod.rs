@@ -524,22 +524,31 @@ pub async fn launch_instance(
     .await?;
 
     // 9. Assemble JVM + Game arguments with placeholders
-    let min_mem = if instance.use_global_memory {
-        settings.default_min_memory_mb
+    let (mem_min_opt, mem_max_opt): (Option<u32>, Option<u32>) = if instance.use_global_memory {
+        match settings.memory_mode.as_str() {
+            "unassigned" => (None, None),
+            "auto" => {
+                let sys = crate::config::collect_system_info(&paths.root);
+                let auto_max = (((sys.available_memory_mb / 2).clamp(2048, 8192) / 512) * 512) as u32;
+                (Some(512), Some(auto_max.max(1024)))
+            }
+            _ => {
+                let mn = settings.default_min_memory_mb.max(128);
+                let mx = settings.default_max_memory_mb.max(mn);
+                (Some(mn), Some(mx))
+            }
+        }
     } else {
-        instance
+        let mn = instance
             .min_memory_mb
             .unwrap_or(settings.default_min_memory_mb)
-    }
-    .max(128);
-    let max_mem = if instance.use_global_memory {
-        settings.default_max_memory_mb
-    } else {
-        instance
+            .max(128);
+        let mx = instance
             .max_memory_mb
             .unwrap_or(settings.default_max_memory_mb)
-    }
-    .max(min_mem);
+            .max(mn);
+        (Some(mn), Some(mx))
+    };
 
     let effective_width = instance.window_width.or(settings.default_window_width);
     let effective_height = instance.window_height.or(settings.default_window_height);
@@ -586,8 +595,12 @@ pub async fn launch_instance(
 
     let mut final_args: Vec<String> = Vec::new();
     // Memory, Log4Shell protection, JVM preset & Authlib-Injector (if Yggdrasil)
-    final_args.push(format!("-Xms{}M", min_mem));
-    final_args.push(format!("-Xmx{}M", max_mem));
+    if let Some(mn) = mem_min_opt {
+        final_args.push(format!("-Xms{}M", mn));
+    }
+    if let Some(mx) = mem_max_opt {
+        final_args.push(format!("-Xmx{}M", mx));
+    }
     final_args.push("-Dlog4j2.formatMsgNoLookups=true".to_string());
 
     let preset_name = instance

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { listen } from "@tauri-apps/api/event";
 import {
   Boxes,
   Check,
@@ -25,17 +27,18 @@ import { PlayerHeadAvatar } from "../components/PlayerHeadAvatar";
 import { InstanceAvatar } from "../components/InstanceIconPicker";
 import { useInstanceContextMenu } from "../hooks/useInstanceContextMenu";
 
+const ACCENT_MAP: Record<string, [string, string, string]> = {
+  emerald: ["#34d399", "#10b981", "16, 185, 129"],
+  blue: ["#60a5fa", "#3b82f6", "59, 130, 246"],
+  violet: ["#a78bfa", "#8b5cf6", "139, 92, 246"],
+  amber: ["#fbbf24", "#f59e0b", "245, 158, 11"],
+  rose: ["#fb7185", "#f43f5e", "244, 63, 94"],
+  cyan: ["#22d3ee", "#06b6d4", "6, 182, 212"],
+};
+
 export function applyThemeAndAccent(theme: string, accentColor: string) {
   const root = document.documentElement;
-  const accentMap: Record<string, [string, string, string]> = {
-    emerald: ["#34d399", "#10b981", "16, 185, 129"],
-    blue: ["#60a5fa", "#3b82f6", "59, 130, 246"],
-    violet: ["#a78bfa", "#8b5cf6", "139, 92, 246"],
-    amber: ["#fbbf24", "#f59e0b", "245, 158, 11"],
-    rose: ["#fb7185", "#f43f5e", "244, 63, 94"],
-    cyan: ["#22d3ee", "#06b6d4", "6, 182, 212"],
-  };
-  const [c400, c500, rgb] = accentMap[accentColor] ?? accentMap.emerald;
+  const [c400, c500, rgb] = ACCENT_MAP[accentColor] ?? ACCENT_MAP.emerald;
   root.style.setProperty("--accent-400", c400);
   root.style.setProperty("--accent-500", c500);
   root.style.setProperty("--accent-rgb", rgb);
@@ -45,6 +48,82 @@ export function applyThemeAndAccent(theme: string, accentColor: string) {
     (theme === "system" &&
       window.matchMedia("(prefers-color-scheme: light)").matches);
   root.classList.toggle("theme-light", isLight);
+}
+
+/**
+ * Smooth circular View Transition wave radiating from the clicked button,
+ * recoloring every UI element at the exact moment the luminous wave passes over it.
+ */
+export function applyThemeWithWave(
+  theme: string,
+  accentColor: string,
+  origin?: { x: number; y: number }
+) {
+  const x = origin?.x ?? window.innerWidth / 2;
+  const y = origin?.y ?? window.innerHeight / 2;
+  const endRadius = Math.hypot(
+    Math.max(x, window.innerWidth - x),
+    Math.max(y, window.innerHeight - y)
+  );
+  const [, , rgb] = ACCENT_MAP[accentColor] ?? ACCENT_MAP.emerald;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const doc = document as Document & {
+    startViewTransition?: (cb: () => void) => { ready: Promise<void> };
+  };
+
+  if (reduceMotion || typeof doc.startViewTransition !== "function") {
+    applyThemeAndAccent(theme, accentColor);
+    return;
+  }
+
+  const transition = doc.startViewTransition(() => {
+    applyThemeAndAccent(theme, accentColor);
+  });
+
+  transition.ready.then(() => {
+    const duration = 640;
+    const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+
+    document.documentElement.animate(
+      {
+        clipPath: [
+          `circle(0px at ${x}px ${y}px)`,
+          `circle(${endRadius}px at ${x}px ${y}px)`,
+        ],
+      },
+      {
+        duration,
+        easing,
+        pseudoElement: "::view-transition-new(root)",
+      }
+    );
+
+    // Luminous colored wave crest ring traveling along the exact clip-path edge
+    const ring = document.createElement("div");
+    ring.style.cssText = `
+      position: fixed;
+      left: ${x}px;
+      top: ${y}px;
+      width: 0px;
+      height: 0px;
+      transform: translate(-50%, -50%);
+      border-radius: 9999px;
+      pointer-events: none;
+      z-index: 99999;
+      border: 2.5px solid rgba(${rgb}, 0.95);
+      box-shadow: 0 0 38px 8px rgba(${rgb}, 0.55), inset 0 0 26px 4px rgba(${rgb}, 0.35);
+    `;
+    document.body.appendChild(ring);
+    const ringAnim = ring.animate(
+      [
+        { width: "0px", height: "0px", opacity: 0.95 },
+        { width: `${endRadius * 2}px`, height: `${endRadius * 2}px`, opacity: 0 },
+      ],
+      { duration, easing }
+    );
+    ringAnim.onfinish = () => ring.remove();
+    ringAnim.oncancel = () => ring.remove();
+  });
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -60,6 +139,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
   const accountPopoverRef = useRef<HTMLDivElement>(null);
+  const accountMenuPortalRef = useRef<HTMLDivElement>(null);
   const instanceCtx = useInstanceContextMenu();
 
   const accountsQuery = useQuery({
@@ -130,9 +210,63 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const u1 = listen<{ page?: string; instanceId?: string }>(
+      "tray://navigate",
+      (ev) => {
+        const { page: targetPage, instanceId } = ev.payload ?? {};
+        if (targetPage === "instance-detail" && instanceId) {
+          openInstance(instanceId);
+        } else if (
+          targetPage === "home" ||
+          targetPage === "instances" ||
+          targetPage === "marketplace" ||
+          targetPage === "lan" ||
+          targetPage === "accounts" ||
+          targetPage === "settings"
+        ) {
+          setPage(targetPage);
+        }
+      }
+    );
+
+    const u2 = listen("tray://check-updates", async () => {
+      try {
+        const info = await api.checkForUpdates();
+        queryClient.setQueryData(["app-update"], info);
+        if (info.hasUpdate) {
+          pushToast({
+            type: "info",
+            title: `Доступно обновление Supex v${info.latestVersion}`,
+          });
+        } else {
+          pushToast({
+            type: "success",
+            title: `У вас актуальная версия v${info.currentVersion}`,
+          });
+        }
+      } catch (e) {
+        pushToast({
+          type: "error",
+          title: "Ошибка проверки обновлений",
+          description: formatError(e),
+        });
+      }
+    });
+
+    return () => {
+      u1.then((fn) => fn()).catch(() => {});
+      u2.then((fn) => fn()).catch(() => {});
+    };
+  }, [openInstance, setPage, queryClient, pushToast]);
+
+  useEffect(() => {
     if (!accountMenuOpen) return;
     const onDown = (e: MouseEvent) => {
-      if (!accountPopoverRef.current?.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        !accountPopoverRef.current?.contains(target) &&
+        !accountMenuPortalRef.current?.contains(target)
+      ) {
         setAccountMenuOpen(false);
       }
     };
@@ -187,18 +321,11 @@ export function AppShell({ children }: { children: ReactNode }) {
           data-tauri-drag-region
           className="flex items-center gap-2.5 pointer-events-none"
         >
-          <div
-            style={{
-              background:
-                "linear-gradient(135deg, var(--accent-400), var(--accent-500))",
-              boxShadow: "0 0 16px rgba(var(--accent-rgb), 0.55)",
-            }}
-            className="w-5 h-5 rounded-md flex items-center justify-center"
-          >
-            <span className="text-zinc-950 font-black text-[11px] leading-none">
-              S
-            </span>
-          </div>
+          <img
+            src="/supex-logo.png"
+            alt="Supex"
+            className="w-6 h-6 rounded-md object-contain"
+          />
           <span className="text-xs font-bold tracking-tight">Supex</span>
           {sysInfoQuery.data?.appVersion && (
             <span className="glow-pill glow-pill-accent !py-0.5 !px-2 !text-[10px] font-mono">
@@ -265,63 +392,68 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             </Tooltip>
 
-            {accountMenuOpen && (
-              <div className="absolute z-50 left-[64px] top-0 w-64 rounded-2xl obsidian-modal p-2 shadow-2xl space-y-1.5">
-                <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-                  Профили Minecraft
-                </div>
+            {accountMenuOpen &&
+              createPortal(
+                <div
+                  ref={accountMenuPortalRef}
+                  className="fixed z-[110] left-[76px] top-[52px] w-64 rounded-2xl obsidian-modal p-2 shadow-2xl space-y-1.5"
+                >
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
+                    Профили Minecraft
+                  </div>
 
-                <div className="max-h-52 overflow-y-auto space-y-1">
-                  {accounts.length === 0 ? (
-                    <div className="px-2.5 py-3 text-xs text-zinc-500 text-center">
-                      Нет профилей
-                    </div>
-                  ) : (
-                    accounts.map((acc) => (
-                      <button
-                        key={acc.id}
-                        type="button"
-                        onClick={() => switchAccountMutation.mutate(acc.id)}
-                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
-                          acc.isActive
-                            ? "accent-active border"
-                            : "hover:bg-white/[0.06] border border-transparent text-zinc-200"
-                        }`}
-                      >
-                        <PlayerHeadAvatar
-                          skinUrl={acc.skinUrl}
-                          username={acc.username}
-                          size={28}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-semibold truncate">
-                            {acc.username}
+                  <div className="max-h-52 overflow-y-auto space-y-1">
+                    {accounts.length === 0 ? (
+                      <div className="px-2.5 py-3 text-xs text-zinc-500 text-center">
+                        Нет профилей
+                      </div>
+                    ) : (
+                      accounts.map((acc) => (
+                        <button
+                          key={acc.id}
+                          type="button"
+                          onClick={() => switchAccountMutation.mutate(acc.id)}
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                            acc.isActive
+                              ? "accent-active border"
+                              : "hover:bg-white/[0.06] border border-transparent text-zinc-200"
+                          }`}
+                        >
+                          <PlayerHeadAvatar
+                            skinUrl={acc.skinUrl}
+                            username={acc.username}
+                            size={28}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold truncate">
+                              {acc.username}
+                            </div>
+                            <div className="text-[10px] text-zinc-400 capitalize">
+                              {acc.accountType}
+                            </div>
                           </div>
-                          <div className="text-[10px] text-zinc-400 capitalize">
-                            {acc.accountType}
-                          </div>
-                        </div>
-                        {acc.isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
-                      </button>
-                    ))
-                  )}
-                </div>
+                          {acc.isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                        </button>
+                      ))
+                    )}
+                  </div>
 
-                <div className="pt-1.5 space-y-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setPage("accounts");
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-zinc-200 hover:bg-white/[0.06] transition cursor-pointer"
-                  >
-                    <UserCog className="w-3.5 h-3.5" style={{ color: "var(--accent-400)" }} />
-                    Аккаунты и 3D-скины
-                  </button>
-                </div>
-              </div>
-            )}
+                  <div className="pt-1.5 space-y-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        setPage("accounts");
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-zinc-200 hover:bg-white/[0.06] transition cursor-pointer"
+                    >
+                      <UserCog className="w-3.5 h-3.5" style={{ color: "var(--accent-400)" }} />
+                      Аккаунты и 3D-скины
+                    </button>
+                  </div>
+                </div>,
+                document.body
+              )}
           </div>
 
           {/* 2. Home, Marketplace, All Instances */}

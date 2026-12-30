@@ -3,6 +3,7 @@ export interface AppSettings {
   maxConcurrentDownloads: number;
   defaultMinMemoryMb: number;
   defaultMaxMemoryMb: number;
+  memoryMode?: "unassigned" | "auto" | "manual" | string;
   defaultJavaPath: string | null;
   defaultJvmArgs: string[];
   theme: "dark" | "light" | "system" | string;
@@ -338,6 +339,19 @@ export interface MarketplaceGalleryImage {
   featured: boolean;
 }
 
+export interface MarketplaceDonationLink {
+  id: string;
+  platform: string;
+  url: string;
+}
+
+export interface MarketplaceMember {
+  username: string;
+  name: string | null;
+  avatarUrl: string | null;
+  role: string;
+}
+
 export interface MarketplaceProjectDetails {
   id: string;
   slug: string;
@@ -350,8 +364,10 @@ export interface MarketplaceProjectDetails {
   iconUrl: string | null;
   downloads: number;
   followers: number;
+  published: string | null;
   updated: string | null;
   license: string | null;
+  licenseUrl: string | null;
   categories: string[];
   gameVersions: string[];
   loaders: string[];
@@ -362,6 +378,8 @@ export interface MarketplaceProjectDetails {
   wikiUrl: string | null;
   discordUrl: string | null;
   issuesUrl: string | null;
+  donationUrls: MarketplaceDonationLink[];
+  members: MarketplaceMember[];
   gallery: MarketplaceGalleryImage[];
 }
 

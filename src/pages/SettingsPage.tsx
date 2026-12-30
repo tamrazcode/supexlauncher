@@ -21,7 +21,8 @@ import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Switch } from "../components/ui/Switch";
-import { applyThemeAndAccent } from "../layouts/AppShell";
+import { JavaMemorySelector, type MemoryMode } from "../components/JavaMemorySelector";
+import { applyThemeWithWave } from "../layouts/AppShell";
 import type { AppSettings } from "../lib/types";
 
 const JAVA_VERSIONS = [8, 17, 21] as const;
@@ -234,7 +235,7 @@ export function SettingsPage() {
                     onChange={(theme) => {
                       const next = { ...draft, theme };
                       setDraft(next);
-                      applyThemeAndAccent(next.theme, next.accentColor);
+                      applyThemeWithWave(next.theme, next.accentColor);
                       api.updateAppSettings(next).then((saved) => {
                         queryClient.setQueryData(["app-settings"], saved);
                       });
@@ -254,7 +255,11 @@ export function SettingsPage() {
                   </label>
                   <CustomSelect
                     value={draft.backgroundType}
-                    onChange={(backgroundType) => setDraft({ ...draft, backgroundType })}
+                    onChange={(backgroundType) => {
+                      const next = { ...draft, backgroundType };
+                      setDraft(next);
+                      queryClient.setQueryData(["app-settings"], next);
+                    }}
                     options={[
                       { value: "grid", label: "Обсидиановая сетка" },
                       { value: "solid", label: "Глубокий чёрный" },
@@ -274,10 +279,15 @@ export function SettingsPage() {
                     <button
                       key={a.id}
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const origin = {
+                          x: e.clientX || rect.left + rect.width / 2,
+                          y: e.clientY || rect.top + rect.height / 2,
+                        };
                         const next = { ...draft, accentColor: a.id };
                         setDraft(next);
-                        applyThemeAndAccent(next.theme, next.accentColor);
+                        applyThemeWithWave(next.theme, next.accentColor, origin);
                         api.updateAppSettings(next).then((saved) => {
                           queryClient.setQueryData(["app-settings"], saved);
                         });
@@ -336,9 +346,11 @@ export function SettingsPage() {
                       min={0}
                       max={32}
                       value={draft.backgroundBlur}
-                      onChange={(e) =>
-                        setDraft({ ...draft, backgroundBlur: Number(e.target.value) })
-                      }
+                      onChange={(e) => {
+                        const next = { ...draft, backgroundBlur: Number(e.target.value) };
+                        setDraft(next);
+                        queryClient.setQueryData(["app-settings"], next);
+                      }}
                       className="w-full"
                     />
                   </div>
@@ -354,9 +366,11 @@ export function SettingsPage() {
                       min={10}
                       max={90}
                       value={draft.backgroundDim}
-                      onChange={(e) =>
-                        setDraft({ ...draft, backgroundDim: Number(e.target.value) })
-                      }
+                      onChange={(e) => {
+                        const next = { ...draft, backgroundDim: Number(e.target.value) };
+                        setDraft(next);
+                        queryClient.setQueryData(["app-settings"], next);
+                      }}
                       className="w-full"
                     />
                   </div>
@@ -496,32 +510,25 @@ export function SettingsPage() {
                 ))}
               </div>
 
-              <div className="pt-4 border-t border-white/[0.08] space-y-4">
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
-                    <span className="text-zinc-400">{t.settings.defaultRam}</span>
-                    <span className="font-mono" style={{ color: "var(--accent-400)" }}>
-                      {draft.defaultMaxMemoryMb} MB
-                      {sysInfoQuery.data && (
-                        <span className="text-zinc-500">
-                          {" "}
-                          / {sysInfoQuery.data.totalMemoryMb} MB RAM
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={1024}
-                    max={maxSystemRam}
-                    step={512}
-                    value={draft.defaultMaxMemoryMb}
-                    onChange={(e) =>
-                      setDraft({ ...draft, defaultMaxMemoryMb: Number(e.target.value) })
-                    }
-                    className="w-full"
-                  />
-                </div>
+              <div className="pt-4 border-t border-white/[0.08] space-y-5">
+                <JavaMemorySelector
+                  mode={((draft.memoryMode as MemoryMode) || "manual")}
+                  minMb={draft.defaultMinMemoryMb}
+                  maxMb={draft.defaultMaxMemoryMb}
+                  totalSystemMb={sysInfoQuery.data?.totalMemoryMb ?? maxSystemRam}
+                  availableSystemMb={
+                    sysInfoQuery.data?.availableMemoryMb ??
+                    Math.floor((sysInfoQuery.data?.totalMemoryMb ?? maxSystemRam) * 0.5)
+                  }
+                  onChange={({ mode, minMb, maxMb }) =>
+                    setDraft({
+                      ...draft,
+                      memoryMode: mode,
+                      defaultMinMemoryMb: minMb,
+                      defaultMaxMemoryMb: maxMb,
+                    })
+                  }
+                />
 
                 <div>
                   <label className="block text-xs text-zinc-400 mb-1.5">
@@ -711,29 +718,30 @@ export function SettingsPage() {
           )}
 
           {section === "about" && sysInfoQuery.data && (
-            <section className="glow-card glow-card-emerald p-6 space-y-4">
-              <div className="relative z-10 flex items-center justify-between gap-4">
-                <div>
-                  <h2 className="text-lg font-bold text-white">
-                    Supex Launcher v{sysInfoQuery.data.appVersion}
-                  </h2>
-                  <p className="text-xs text-zinc-400 font-mono mt-1">
-                    {sysInfoQuery.data.os} ({sysInfoQuery.data.arch}) • RAM:{" "}
-                    {sysInfoQuery.data.totalMemoryMb} MB
-                  </p>
-                </div>
+            <div className="space-y-4">
+              <section className="glow-card glow-card-emerald p-6 space-y-5">
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <img
+                      src="/supex-logo.png"
+                      alt="Supex"
+                      className="w-14 h-14 rounded-2xl object-contain shrink-0 shadow-lg"
+                    />
+                    <div>
+                      <div className="flex items-center gap-2.5">
+                        <h2 className="text-xl font-bold text-white tracking-tight">
+                          Supex Launcher
+                        </h2>
+                        <span className="glow-pill glow-pill-emerald font-mono">
+                          v{sysInfoQuery.data.appVersion}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Универсальный кроссплатформенный лаунчер для Minecraft (Tauri v2 + Rust)
+                      </p>
+                    </div>
+                  </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      api.openExternalUrl("https://github.com/tamrazcode/supexlauncher")
-                    }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs text-zinc-200 hover:text-white cursor-pointer"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    GitHub
-                  </button>
                   <button
                     type="button"
                     onClick={async () => {
@@ -759,14 +767,87 @@ export function SettingsPage() {
                         });
                       }
                     }}
-                    className="btn-luminous px-4 py-2 text-xs"
+                    className="btn-luminous px-5 py-2.5 text-xs"
                   >
                     <RefreshCw className="w-3.5 h-3.5" />
                     Проверить обновления
                   </button>
                 </div>
-              </div>
-            </section>
+
+                {/* Links row */}
+                <div className="relative z-10 flex flex-wrap items-center gap-2 pt-2 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      api.openExternalUrl("https://github.com/tamrazcode/supexlauncher")
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    GitHub репозиторий
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      api.openExternalUrl(
+                        "https://github.com/tamrazcode/supexlauncher/releases"
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Все релизы
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      api.openExternalUrl(
+                        "https://github.com/tamrazcode/supexlauncher/issues"
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                    Сообщить о проблеме
+                  </button>
+                </div>
+              </section>
+
+              {/* System, License & Disclaimer */}
+              <section className="obsidian-panel rounded-3xl p-6 space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="rounded-2xl border border-white/[0.07] bg-black/35 p-3.5">
+                    <div className="text-zinc-400">Система</div>
+                    <div className="font-mono font-semibold text-zinc-100 mt-0.5">
+                      {sysInfoQuery.data.os} ({sysInfoQuery.data.arch})
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-white/[0.07] bg-black/35 p-3.5">
+                    <div className="text-zinc-400">Оперативная память</div>
+                    <div className="font-mono font-semibold text-zinc-100 mt-0.5">
+                      {(sysInfoQuery.data.availableMemoryMb / 1024).toFixed(1)} GB свободно /{" "}
+                      {(sysInfoQuery.data.totalMemoryMb / 1024).toFixed(1)} GB всего
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-white/[0.07] bg-black/35 p-3.5">
+                    <div className="text-zinc-400">Лицензия</div>
+                    <div className="font-semibold text-zinc-100 mt-0.5">
+                      MIT License (Open Source)
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-white/[0.07] bg-black/35 p-3.5 min-w-0">
+                    <div className="text-zinc-400">Каталог данных</div>
+                    <div className="font-mono text-zinc-200 truncate mt-0.5">
+                      {sysInfoQuery.data.dataRoot}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-white/[0.07] bg-black/30 px-4 py-3 text-[11px] text-zinc-400 leading-relaxed">
+                  Not an official Minecraft product. Not approved by or associated with Mojang AB or Microsoft.
+                </div>
+              </section>
+            </div>
           )}
         </div>
       </div>

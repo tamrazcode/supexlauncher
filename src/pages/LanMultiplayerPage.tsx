@@ -70,9 +70,9 @@ export function LanMultiplayerPage() {
       </div>
 
       {/* Live Minecraft Server Ping */}
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-4">
+      <section className="obsidian-panel rounded-3xl p-5 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-          <Server className="w-4 h-4 text-emerald-400" />
+          <Server className="w-4 h-4" style={{ color: "var(--accent-400)" }} />
           Проверка статуса сервера (Server List Ping)
         </div>
 
@@ -81,12 +81,12 @@ export function LanMultiplayerPage() {
             value={serverAddr}
             onChange={(e) => setServerAddr(e.target.value)}
             placeholder="play.example.com:25565"
-            className="flex-1 px-3.5 py-2 text-sm font-mono rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
+            className="flex-1 px-3.5 py-2 text-sm font-mono rounded-xl bg-black/40 border border-white/10 text-zinc-100 focus:outline-none"
           />
           <button
             type="submit"
             disabled={pinging}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold cursor-pointer"
+            className="btn-luminous px-5 py-2 text-xs"
           >
             {pinging ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
             Пинг
@@ -94,7 +94,7 @@ export function LanMultiplayerPage() {
         </form>
 
         {pingResult && (
-          <div className="rounded-xl border border-zinc-800 bg-zinc-950 p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="rounded-2xl border border-white/10 bg-black/35 p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2">
                 <span
@@ -106,7 +106,7 @@ export function LanMultiplayerPage() {
                   {pingResult.address}
                 </span>
                 {pingResult.versionName && (
-                  <span className="text-xs px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 font-mono">
+                  <span className="text-xs px-2 py-0.5 rounded bg-white/10 text-zinc-300 font-mono">
                     {pingResult.versionName}
                   </span>
                 )}
@@ -115,7 +115,7 @@ export function LanMultiplayerPage() {
             </div>
             {pingResult.online && (
               <div className="text-right font-mono text-xs space-y-0.5">
-                <div className="text-emerald-300 font-bold">
+                <div className="font-bold" style={{ color: "var(--accent-400)" }}>
                   {pingResult.playersOnline ?? 0} / {pingResult.playersMax ?? 0} игроков
                 </div>
                 {pingResult.latencyMs !== null && (
@@ -129,16 +129,16 @@ export function LanMultiplayerPage() {
 
       {/* LAN Discovery & Broadcast */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-4">
+        <section className="obsidian-panel rounded-3xl p-5 space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-              <Wifi className="w-4 h-4 text-emerald-400" />
+              <Wifi className="w-4 h-4" style={{ color: "var(--accent-400)" }} />
               Поиск LAN-миров
             </div>
             <button
               onClick={handleScanLan}
               disabled={scanning}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-medium cursor-pointer"
+              className="accent-active inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-xs font-semibold cursor-pointer"
             >
               {scanning && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               Сканировать
@@ -154,7 +154,7 @@ export function LanMultiplayerPage() {
               lanWorlds.map((w, idx) => (
                 <div
                   key={idx}
-                  className="rounded-xl border border-zinc-800 bg-zinc-950 p-3 flex items-center justify-between text-xs"
+                  className="rounded-xl border border-white/10 bg-black/35 p-3 flex items-center justify-between text-xs"
                 >
                   <div>
                     <div className="font-semibold text-zinc-100">{w.motd}</div>
@@ -162,7 +162,7 @@ export function LanMultiplayerPage() {
                       {w.sourceIp}:{w.port}
                     </div>
                   </div>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                  <span className="glow-pill glow-pill-emerald">
                     LAN
                   </span>
                 </div>
@@ -171,9 +171,9 @@ export function LanMultiplayerPage() {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-4">
+        <section className="obsidian-panel rounded-3xl p-5 space-y-4">
           <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-            <Radio className="w-4 h-4 text-emerald-400" />
+            <Radio className="w-4 h-4" style={{ color: "var(--accent-400)" }} />
             Трансляция мира в LAN
           </div>
           <div className="space-y-3">
@@ -181,18 +181,18 @@ export function LanMultiplayerPage() {
               value={motd}
               onChange={(e) => setMotd(e.target.value)}
               placeholder="Название мира (MOTD)"
-              className="w-full px-3 py-2 text-xs rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100"
+              className="w-full px-3.5 py-2 text-xs rounded-xl bg-black/40 border border-white/10 text-zinc-100 focus:outline-none"
             />
             <input
               type="number"
               value={port}
               onChange={(e) => setPort(e.target.value)}
               placeholder="Порт (например, 25565)"
-              className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100"
+              className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/40 border border-white/10 text-zinc-100 focus:outline-none"
             />
             <button
               onClick={handleBroadcast}
-              className="w-full py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold cursor-pointer"
+              className="btn-luminous w-full py-2.5 text-xs"
             >
               Отправить LAN-анонс
             </button>

@@ -61,6 +61,23 @@ pub struct MarketplaceGalleryImage {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MarketplaceDonationLink {
+    pub id: String,
+    pub platform: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceMember {
+    pub username: String,
+    pub name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub role: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MarketplaceProjectDetails {
     pub id: String,
     pub slug: String,
@@ -73,8 +90,10 @@ pub struct MarketplaceProjectDetails {
     pub icon_url: Option<String>,
     pub downloads: u64,
     pub followers: u64,
+    pub published: Option<String>,
     pub updated: Option<String>,
     pub license: Option<String>,
+    pub license_url: Option<String>,
     pub categories: Vec<String>,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
@@ -85,6 +104,8 @@ pub struct MarketplaceProjectDetails {
     pub wiki_url: Option<String>,
     pub discord_url: Option<String>,
     pub issues_url: Option<String>,
+    pub donation_urls: Vec<MarketplaceDonationLink>,
+    pub members: Vec<MarketplaceMember>,
     pub gallery: Vec<MarketplaceGalleryImage>,
 }
 
@@ -918,11 +939,16 @@ pub async fn get_project_details(
                 .and_then(|x| x.as_u64())
                 .unwrap_or(0),
             followers: 0,
+            published: data
+                .get("dateCreated")
+                .and_then(|x| x.as_str())
+                .map(String::from),
             updated: data
                 .get("dateModified")
                 .and_then(|x| x.as_str())
                 .map(String::from),
             license: None,
+            license_url: None,
             categories: data
                 .get("categories")
                 .and_then(|c| c.as_array())
@@ -958,6 +984,24 @@ pub async fn get_project_details(
                 .and_then(|l| l.get("issuesUrl"))
                 .and_then(|u| u.as_str())
                 .map(String::from),
+            donation_urls: vec![],
+            members: data
+                .get("authors")
+                .and_then(|a| a.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| {
+                            let username = x.get("name")?.as_str()?.to_string();
+                            Some(MarketplaceMember {
+                                username,
+                                name: None,
+                                avatar_url: None,
+                                role: "Author".into(),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             gallery,
         });
     }
@@ -1016,6 +1060,62 @@ pub async fn get_project_details(
             .unwrap_or_default()
     };
 
+    let donation_urls = raw
+        .get("donation_urls")
+        .and_then(|a| a.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    Some(MarketplaceDonationLink {
+                        id: item
+                            .get("id")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        platform: item
+                            .get("platform")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Donate")
+                            .to_string(),
+                        url: item.get("url")?.as_str()?.to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Best-effort fetch of project team members from Modrinth
+    let members: Vec<MarketplaceMember> = match client
+        .get(format!("{}/project/{}/members", MODRINTH_API, project_id))
+        .send()
+        .await
+    {
+        Ok(resp) => match resp.json::<Vec<serde_json::Value>>().await {
+            Ok(arr) => arr
+                .into_iter()
+                .filter_map(|item| {
+                    let user = item.get("user")?;
+                    let username = user.get("username")?.as_str()?.to_string();
+                    Some(MarketplaceMember {
+                        username,
+                        name: user.get("name").and_then(|x| x.as_str()).map(String::from),
+                        avatar_url: user
+                            .get("avatar_url")
+                            .and_then(|x| x.as_str())
+                            .map(String::from),
+                        role: item
+                            .get("role")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Member")
+                            .to_string(),
+                    })
+                })
+                .collect(),
+            Err(_) => vec![],
+        },
+        Err(_) => vec![],
+    };
+
     Ok(MarketplaceProjectDetails {
         id: raw
             .get("id")
@@ -1048,6 +1148,10 @@ pub async fn get_project_details(
             .map(String::from),
         downloads: raw.get("downloads").and_then(|x| x.as_u64()).unwrap_or(0),
         followers: raw.get("followers").and_then(|x| x.as_u64()).unwrap_or(0),
+        published: raw
+            .get("published")
+            .and_then(|x| x.as_str())
+            .map(String::from),
         updated: raw
             .get("updated")
             .and_then(|x| x.as_str())
@@ -1055,6 +1159,11 @@ pub async fn get_project_details(
         license: raw
             .get("license")
             .and_then(|l| l.get("name").or_else(|| l.get("id")))
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        license_url: raw
+            .get("license")
+            .and_then(|l| l.get("url"))
             .and_then(|x| x.as_str())
             .map(String::from),
         categories: str_vec("categories"),
@@ -1084,6 +1193,8 @@ pub async fn get_project_details(
             .get("issues_url")
             .and_then(|x| x.as_str())
             .map(String::from),
+        donation_urls,
+        members,
         gallery,
     })
 }
@@ -1153,6 +1264,60 @@ pub async fn install_modpack_from_marketplace(
     )
     .await?;
     let _ = fs::remove_file(&tmp_pack);
+
+    // Best-effort save modpack description from Modrinth if instance description is empty
+    if inst.description.as_deref().unwrap_or("").trim().is_empty() {
+        if let Ok(resp) = downloader
+            .client()
+            .get(format!("{}/project/{}", MODRINTH_API, project_id))
+            .send()
+            .await
+        {
+            if let Ok(raw) = resp.json::<serde_json::Value>().await {
+                let desc = raw
+                    .get("description")
+                    .and_then(|x| x.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(d) = desc {
+                    let req = instances::UpdateInstanceRequest {
+                        id: inst.id.clone(),
+                        description: Some(d.to_string()),
+                        name: None,
+                        group_name: None,
+                        icon_path: None,
+                        clear_icon: None,
+                        mc_version: None,
+                        loader_type: None,
+                        loader_version: None,
+                        java_path: None,
+                        clear_java_path: None,
+                        min_memory_mb: None,
+                        max_memory_mb: None,
+                        jvm_args: None,
+                        window_width: None,
+                        window_height: None,
+                        fullscreen: None,
+                        account_id: None,
+                        tags: None,
+                        jvm_preset: None,
+                        game_args: None,
+                        env_vars: None,
+                        pre_launch_command: None,
+                        post_exit_command: None,
+                        wrapper_command: None,
+                        quick_play_type: None,
+                        quick_play_target: None,
+                        use_global_memory: None,
+                        use_global_jvm_args: None,
+                    };
+                    if let Ok(updated) = instances::update_instance(db, paths, req) {
+                        inst = updated;
+                    }
+                }
+            }
+        }
+    }
 
     // Download project icon into the newly created instance directory
     if let Some(url) = icon_url.filter(|s| s.starts_with("http")) {

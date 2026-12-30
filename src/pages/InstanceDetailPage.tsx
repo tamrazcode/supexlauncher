@@ -3,18 +3,28 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
   ArrowLeft,
+  Boxes,
+  Clock,
   Copy,
+  Download,
+  FileText,
   FolderOpen,
+  Globe,
   Image as ImageIcon,
   Loader2,
+  Package,
+  Palette,
   Play,
   RefreshCw,
   Save,
+  Settings2,
   Share2,
   ShieldAlert,
+  Sparkles,
   Square,
   Terminal,
   Trash2,
+  X,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore, type DetailTabId } from "../stores/appStore";
@@ -24,15 +34,32 @@ import { CustomSelect } from "../components/ui/CustomSelect";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { Switch } from "../components/ui/Switch";
 import { InstanceIconPicker } from "../components/InstanceIconPicker";
+import { RichMarkdown } from "../components/RichMarkdown";
 import type { CrashAnalysis, InstanceLogEvent, ResourceKind } from "../lib/types";
 
 const EMPTY_LOGS: InstanceLogEvent[] = [];
+
+function formatPlaytime(seconds: number): string {
+  if (!seconds || seconds < 60) {
+    return seconds > 0 ? "< 1 мин" : "Не запускался";
+  }
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  if (h === 0) return `${m} мин`;
+  return `${h} ч ${m} мин`;
+}
+
+function formatSizeShort(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function InstanceDetailPage() {
   const selectedId = useAppStore((s) => s.selectedInstanceId);
   const detailTab = useAppStore((s) => s.detailTab);
   const setDetailTab = useAppStore((s) => s.setDetailTab);
   const setPage = useAppStore((s) => s.setPage);
+  const openMarketplaceForInstance = useAppStore((s) => s.openMarketplaceForInstance);
   const statuses = useAppStore((s) => s.statuses);
   const logs = useAppStore((s) =>
     selectedId ? s.logs[selectedId] ?? EMPTY_LOGS : EMPTY_LOGS
@@ -78,6 +105,7 @@ export function InstanceDetailPage() {
   const [fullscreen, setFullscreen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [worldToDelete, setWorldToDelete] = useState<string | null>(null);
+  const [overviewLightboxUrl, setOverviewLightboxUrl] = useState<string | null>(null);
 
   // Diagnostics state
   const [crashAnalysis, setCrashAnalysis] = useState<CrashAnalysis | null>(null);
@@ -131,16 +159,38 @@ export function InstanceDetailPage() {
     enabled: Boolean(selectedId && activeResourceKind),
   });
 
+  // Overview dashboard queries (share the same cache keys as the detail tabs)
+  const overviewModsQuery = useQuery({
+    queryKey: ["instance-resources", selectedId, "mod"],
+    queryFn: () =>
+      selectedId ? api.listInstanceResources(selectedId, "mod") : [],
+    enabled: Boolean(selectedId && detailTab === "overview"),
+  });
+
+  const overviewPacksQuery = useQuery({
+    queryKey: ["instance-resources", selectedId, "resourcepack"],
+    queryFn: () =>
+      selectedId ? api.listInstanceResources(selectedId, "resourcepack") : [],
+    enabled: Boolean(selectedId && detailTab === "overview"),
+  });
+
+  const overviewShadersQuery = useQuery({
+    queryKey: ["instance-resources", selectedId, "shaderpack"],
+    queryFn: () =>
+      selectedId ? api.listInstanceResources(selectedId, "shaderpack") : [],
+    enabled: Boolean(selectedId && detailTab === "overview"),
+  });
+
   const worldsQuery = useQuery({
     queryKey: ["instance-worlds", selectedId],
     queryFn: () => (selectedId ? api.listInstanceWorlds(selectedId) : []),
-    enabled: Boolean(selectedId && detailTab === "worlds"),
+    enabled: Boolean(selectedId && (detailTab === "worlds" || detailTab === "overview")),
   });
 
   const screenshotsQuery = useQuery({
     queryKey: ["instance-screenshots", selectedId],
     queryFn: () => (selectedId ? api.listInstanceScreenshots(selectedId) : []),
-    enabled: Boolean(selectedId && detailTab === "screenshots"),
+    enabled: Boolean(selectedId && (detailTab === "screenshots" || detailTab === "overview")),
   });
 
   const configsQuery = useQuery({
@@ -326,49 +376,58 @@ export function InstanceDetailPage() {
           />
           <div>
             <h1 className="text-xl font-bold text-zinc-100">{inst.name}</h1>
-            <div className="flex items-center gap-2 text-xs text-zinc-400 mt-0.5">
-              <span className="font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-200">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-zinc-400 mt-0.5">
+              <span className="font-mono px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/[0.08] text-zinc-200">
                 Minecraft {inst.mcVersion}
               </span>
-              <span className="capitalize">
+              <span className="capitalize px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.06] text-zinc-300">
                 {inst.loaderType}
                 {inst.loaderVersion ? ` ${inst.loaderVersion}` : ""}
+              </span>
+              <span className="inline-flex items-center gap-1 text-zinc-400">
+                <Clock className="w-3.5 h-3.5" style={{ color: "var(--accent-400)" }} />
+                <span>Время игры:</span>
+                <span className="font-medium text-zinc-200">
+                  {formatPlaytime(inst.playtimeSeconds)}
+                </span>
               </span>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5">
           <button
             onClick={() => api.openPathInExplorer(inst.dirPath)}
-            className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 text-xs font-medium transition cursor-pointer"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white text-xs font-medium transition cursor-pointer"
           >
-            <FolderOpen className="w-4 h-4" />
+            <FolderOpen className="w-3.5 h-3.5" />
             {t.instances.openFolder}
           </button>
 
           {busy ? (
             <button
               onClick={handleKill}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 text-sm font-semibold transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 text-sm font-semibold transition cursor-pointer"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
               {t.instances.stop}
             </button>
           ) : (
-            <button
-              onClick={handleLaunch}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-sm font-semibold transition cursor-pointer"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              {t.instances.play}
-            </button>
+            <div className="flex flex-col items-end">
+              <button
+                onClick={handleLaunch}
+                className="btn-luminous px-6 py-2 text-sm"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                {t.instances.play}
+              </button>
+            </div>
           )}
         </div>
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-zinc-800 overflow-x-auto">
+      <div className="flex items-center gap-1 border-b border-white/[0.08] overflow-x-auto">
         {tabs.map((tab) => (
           <button
             key={tab.id}
@@ -389,42 +448,410 @@ export function InstanceDetailPage() {
         ))}
       </div>
 
-      {/* Overview */}
+      {/* Overview (XMCL-style Bento Dashboard) */}
       {detailTab === "overview" && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-2">
-            <div className="text-xs text-zinc-500">Версия и загрузчик</div>
-            <div className="text-lg font-mono font-bold text-zinc-100">
-              {inst.mcVersion}
+        <div className="space-y-4">
+          {/* Modpack / Instance description card */}
+          {inst.description && inst.description.trim().length > 0 && (
+            <div className="obsidian-panel rounded-3xl p-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-bold text-white">
+                  <FileText
+                    className="w-4 h-4"
+                    style={{ color: "var(--accent-400)" }}
+                  />
+                  Описание сборки
+                </div>
+              </div>
+              <RichMarkdown content={inst.description} className="text-xs" />
             </div>
-            <div className="text-xs text-zinc-400 capitalize">
-              {inst.loaderType} {inst.loaderVersion ?? ""}
+          )}
+
+          {/* Main 2-column XMCL content cards */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Mods card */}
+            <div className="obsidian-panel rounded-3xl p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="glow-icon-tile !w-9 !h-9"
+                      style={{ color: "var(--accent-400)" }}
+                    >
+                      <Boxes className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-white">Моды</div>
+                      <div className="text-[11px] text-zinc-400">
+                        {overviewModsQuery.isLoading
+                          ? "Загрузка..."
+                          : `${(overviewModsQuery.data ?? []).filter((m) => m.enabled).length} активных • ${(overviewModsQuery.data ?? []).length} всего`}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openMarketplaceForInstance(inst.id, "mod")}
+                      className="btn-luminous px-3 py-1.5 text-[11px]"
+                    >
+                      <Download className="w-3 h-3" />
+                      Установить
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab("mods")}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+                    >
+                      <Settings2 className="w-3 h-3" />
+                      Управление
+                    </button>
+                  </div>
+                </div>
+
+                {(overviewModsQuery.data ?? []).length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-6 text-center text-xs text-zinc-500">
+                    Моды ещё не установлены
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {(overviewModsQuery.data ?? []).slice(0, 9).map((mod) => (
+                      <button
+                        key={mod.path}
+                        type="button"
+                        onClick={() => setDetailTab("mods")}
+                        className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-white/[0.07] bg-black/35 hover:bg-white/[0.05] text-left transition cursor-pointer min-w-0"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{
+                            backgroundColor: mod.enabled
+                              ? "var(--accent-400)"
+                              : "#52525b",
+                          }}
+                        />
+                        <div className="min-w-0">
+                          <div
+                            className={`text-xs font-medium truncate ${
+                              mod.enabled ? "text-zinc-100" : "text-zinc-500 line-through"
+                            }`}
+                          >
+                            {mod.name}
+                          </div>
+                          {mod.version && (
+                            <div className="text-[10px] font-mono text-zinc-500 truncate">
+                              {mod.version}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                    {(overviewModsQuery.data?.length ?? 0) > 9 && (
+                      <button
+                        type="button"
+                        onClick={() => setDetailTab("mods")}
+                        className="flex items-center justify-center px-2.5 py-2 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] text-xs font-semibold transition cursor-pointer"
+                        style={{ color: "var(--accent-400)" }}
+                      >
+                        +{(overviewModsQuery.data?.length ?? 0) - 9} ещё
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Worlds card */}
+            <div className="obsidian-panel rounded-3xl p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <div
+                      className="glow-icon-tile !w-9 !h-9"
+                      style={{ color: "var(--accent-400)" }}
+                    >
+                      <Globe className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-white">Миры</div>
+                      <div className="text-[11px] text-zinc-400">
+                        {worldsQuery.isLoading
+                          ? "Загрузка..."
+                          : `Сохранений: ${worldsQuery.data?.length ?? 0}`}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("worlds")}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    Управление
+                  </button>
+                </div>
+
+                {(worldsQuery.data ?? []).length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-6 text-center text-xs text-zinc-500">
+                    Сохранённых миров пока нет
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {(worldsQuery.data ?? []).slice(0, 3).map((w) => (
+                      <button
+                        key={w.folderName}
+                        type="button"
+                        onClick={() => setDetailTab("worlds")}
+                        className="w-full flex items-center gap-3 px-3 py-2 rounded-2xl border border-white/[0.07] bg-black/35 hover:bg-white/[0.05] text-left transition cursor-pointer"
+                      >
+                        {w.iconDataUrl ? (
+                          <img
+                            src={w.iconDataUrl}
+                            alt={w.folderName}
+                            className="w-10 h-10 rounded-xl object-cover border border-white/10 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-500 shrink-0">
+                            <Globe className="w-4 h-4" />
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-zinc-100 truncate">
+                            {w.folderName}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            {formatSizeShort(w.sizeBytes)} • Датапаков: {w.datapacks.length}
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Resourcepacks card */}
+            <div className="obsidian-panel rounded-3xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="glow-icon-tile !w-9 !h-9"
+                    style={{ color: "var(--accent-400)" }}
+                  >
+                    <Palette className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-white">
+                      Наборы ресурсов
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      Установлено: {overviewPacksQuery.data?.length ?? 0}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openMarketplaceForInstance(inst.id, "resourcepack")}
+                    className="btn-luminous px-3 py-1.5 text-[11px]"
+                  >
+                    <Download className="w-3 h-3" />
+                    Установить
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("resourcepacks")}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    Управление
+                  </button>
+                </div>
+              </div>
+
+              {(overviewPacksQuery.data ?? []).length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-5 text-center text-xs text-zinc-500">
+                  Наборы ресурсов не установлены
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {(overviewPacksQuery.data ?? []).slice(0, 6).map((rp) => (
+                    <span
+                      key={rp.path}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/[0.07] bg-black/35 text-xs text-zinc-200 max-w-[200px] truncate"
+                    >
+                      <Package className="w-3 h-3 text-zinc-400 shrink-0" />
+                      <span className="truncate">{rp.name}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Shaderpacks card */}
+            <div className="obsidian-panel rounded-3xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <div
+                    className="glow-icon-tile !w-9 !h-9"
+                    style={{ color: "var(--accent-400)" }}
+                  >
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-white">
+                      Наборы шейдеров
+                    </div>
+                    <div className="text-[11px] text-zinc-400">
+                      Установлено: {overviewShadersQuery.data?.length ?? 0}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openMarketplaceForInstance(inst.id, "shader")}
+                    className="btn-luminous px-3 py-1.5 text-[11px]"
+                  >
+                    <Download className="w-3 h-3" />
+                    Установить
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailTab("shaderpacks")}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+                  >
+                    <Settings2 className="w-3 h-3" />
+                    Управление
+                  </button>
+                </div>
+              </div>
+
+              {(overviewShadersQuery.data ?? []).length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-5 text-center text-xs text-zinc-500">
+                  Шейдеры не установлены
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {(overviewShadersQuery.data ?? []).slice(0, 6).map((sh) => (
+                    <span
+                      key={sh.path}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/[0.07] bg-black/35 text-xs text-zinc-200 max-w-[200px] truncate"
+                    >
+                      <Sparkles className="w-3 h-3 text-zinc-400 shrink-0" />
+                      <span className="truncate">{sh.name}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-2">
-            <div className="text-xs text-zinc-500">Память JVM</div>
-            <div className="text-lg font-mono font-bold text-emerald-300">
-              {inst.minMemoryMb ?? 512} – {inst.maxMemoryMb ?? 4096} MB
+          {/* Screenshots gallery card (full width) */}
+          <div className="obsidian-panel rounded-3xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div
+                  className="glow-icon-tile !w-9 !h-9"
+                  style={{ color: "var(--accent-400)" }}
+                >
+                  <ImageIcon className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-white">
+                    Галерея скриншотов
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Всего скриншотов: {screenshotsQuery.data?.length ?? 0}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailTab("screenshots")}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
+              >
+                <Settings2 className="w-3 h-3" />
+                Все скриншоты
+              </button>
             </div>
-            <div className="text-xs text-zinc-400 truncate">
-              Java: {inst.javaPath ?? t.detail.javaAuto}
+
+            {(screenshotsQuery.data ?? []).length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-7 text-center text-xs text-zinc-500">
+                Скриншотов пока нет — сделайте снимок в игре клавишей F2, и они появятся здесь.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+                {(screenshotsQuery.data ?? []).slice(0, 6).map((sc) => (
+                  <button
+                    key={sc.path}
+                    type="button"
+                    onClick={() => setOverviewLightboxUrl(sc.dataUrl)}
+                    className="group aspect-video rounded-xl overflow-hidden border border-white/10 bg-black/50 cursor-pointer"
+                  >
+                    <img
+                      src={sc.dataUrl}
+                      alt={sc.fileName}
+                      className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
+                    />
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Compact technical info strip */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="obsidian-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+              <span className="text-xs text-zinc-400">Память JVM</span>
+              <span
+                className="text-xs font-mono font-bold"
+                style={{ color: "var(--accent-400)" }}
+              >
+                {inst.minMemoryMb ?? 512} – {inst.maxMemoryMb ?? 4096} MB
+              </span>
+            </div>
+            <div className="obsidian-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-2 min-w-0">
+              <span className="text-xs text-zinc-400 shrink-0">Java</span>
+              <span className="text-xs font-mono text-zinc-300 truncate">
+                {inst.javaPath ?? t.detail.javaAuto}
+              </span>
+            </div>
+            <div className="obsidian-panel rounded-2xl px-4 py-3 flex items-center justify-between gap-2">
+              <span className="text-xs text-zinc-400">Консоль и логи</span>
+              <button
+                type="button"
+                onClick={() => setDetailTab("console")}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline cursor-pointer"
+                style={{ color: "var(--accent-400)" }}
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                Открыть консоль
+              </button>
             </div>
           </div>
 
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 space-y-2">
-            <div className="text-xs text-zinc-500">Директория</div>
-            <div className="text-xs font-mono text-zinc-300 break-all">
-              {inst.dirPath}
-            </div>
-            <button
-              onClick={() => setDetailTab("console")}
-              className="inline-flex items-center gap-1.5 text-xs text-emerald-400 hover:text-emerald-300 pt-1 cursor-pointer"
+          {/* Overview screenshot lightbox */}
+          {overviewLightboxUrl && (
+            <div
+              className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-6"
+              onClick={() => setOverviewLightboxUrl(null)}
             >
-              <Terminal className="w-3.5 h-3.5" />
-              {t.detail.console}
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setOverviewLightboxUrl(null)}
+                className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+              <img
+                src={overviewLightboxUrl}
+                alt="Screenshot"
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-5xl max-h-[85vh] rounded-2xl border border-white/15 object-contain"
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -451,8 +878,17 @@ export function InstanceDetailPage() {
                 </button>
               )}
               <button
-                onClick={() => setPage("marketplace")}
-                className="px-3 py-1.5 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold cursor-pointer"
+                onClick={() =>
+                  openMarketplaceForInstance(
+                    inst.id,
+                    detailTab === "resourcepacks"
+                      ? "resourcepack"
+                      : detailTab === "shaderpacks"
+                        ? "shader"
+                        : "mod"
+                  )
+                }
+                className="btn-luminous px-4 py-1.5 text-xs"
               >
                 + Установить из Маркетплейса
               </button>

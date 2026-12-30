@@ -23,6 +23,10 @@ fn default_bg_dim() -> u32 {
 fn default_glass_opacity() -> u32 {
     88
 }
+fn default_memory_mode() -> String {
+    "manual".to_string()
+}
+
 fn default_jvm_preset() -> String {
     "default".to_string()
 }
@@ -46,6 +50,8 @@ pub struct AppSettings {
     pub max_concurrent_downloads: usize,
     pub default_min_memory_mb: u32,
     pub default_max_memory_mb: u32,
+    #[serde(default = "default_memory_mode")]
+    pub memory_mode: String, // "unassigned" | "auto" | "manual"
     pub default_java_path: Option<String>,
     pub default_jvm_args: Vec<String>,
     pub theme: String,
@@ -116,6 +122,7 @@ impl AppSettings {
             max_concurrent_downloads: 12,
             default_min_memory_mb: 512,
             default_max_memory_mb: 4096,
+            memory_mode: default_memory_mode(),
             default_java_path: None,
             default_jvm_args: Vec::new(),
             theme: "dark".to_string(),
