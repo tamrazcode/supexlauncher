@@ -12,59 +12,36 @@ import { useAppStore, type ToastItem } from "../../stores/appStore";
 function ToastCard({ item }: { item: ToastItem }) {
   const removeToast = useAppStore((s) => s.removeToast);
   const [paused, setPaused] = useState(false);
-  const [remainingMs, setRemainingMs] = useState(item.durationMs);
 
   useEffect(() => {
-    if (item.durationMs <= 0) return;
-    if (paused) return;
-    const step = 50;
-    const timer = window.setInterval(() => {
-      setRemainingMs((prev) => {
-        const next = prev - step;
-        if (next <= 0) {
-          window.clearInterval(timer);
-          removeToast(item.id);
-          return 0;
-        }
-        return next;
-      });
-    }, step);
-    return () => window.clearInterval(timer);
+    if (item.durationMs <= 0 || paused) return;
+    const timer = window.setTimeout(() => removeToast(item.id), item.durationMs);
+    return () => window.clearTimeout(timer);
   }, [item.id, item.durationMs, paused, removeToast]);
-
-  const pct =
-    item.durationMs > 0
-      ? Math.max(0, Math.min(100, (remainingMs / item.durationMs) * 100))
-      : 100;
 
   const tone =
     item.type === "error"
       ? {
           border: "border-red-500/45",
-          bar: "bg-red-400",
           icon: <XCircle className="w-4 h-4 text-red-400 shrink-0" />,
         }
       : item.type === "success"
         ? {
             border: "border-emerald-500/45",
-            bar: "bg-emerald-400",
             icon: <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />,
           }
         : item.type === "warning"
           ? {
               border: "border-amber-500/45",
-              bar: "bg-amber-400",
               icon: <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />,
             }
           : item.type === "progress"
             ? {
                 border: "border-cyan-500/45",
-                bar: "bg-cyan-400",
                 icon: <Loader2 className="w-4 h-4 text-cyan-400 animate-spin shrink-0" />,
               }
             : {
                 border: "border-sky-500/45",
-                bar: "bg-sky-400",
                 icon: <Info className="w-4 h-4 text-sky-400 shrink-0" />,
               };
 
@@ -72,7 +49,7 @@ function ToastCard({ item }: { item: ToastItem }) {
     <div
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
-      className={`relative overflow-hidden rounded-2xl obsidian-modal border ${tone.border} px-4 py-3 shadow-2xl w-80 sm:w-96 transition-all`}
+      className={`rounded-2xl obsidian-modal border ${tone.border} px-4 py-3 shadow-2xl w-80 sm:w-96 transition-all`}
     >
       <div className="flex items-start gap-3">
         <div className="mt-0.5">{tone.icon}</div>
@@ -106,15 +83,6 @@ function ToastCard({ item }: { item: ToastItem }) {
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
-
-      {item.durationMs > 0 && (
-        <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/5">
-          <div
-            className={`h-full ${tone.bar} transition-[width] duration-75`}
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-      )}
     </div>
   );
 }

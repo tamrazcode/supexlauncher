@@ -10,6 +10,9 @@ import {
 import { useAppStore } from "../stores/appStore";
 import { api, formatError } from "../lib/tauri";
 import { getDict } from "../i18n";
+import type { InstanceLogEvent } from "../lib/types";
+
+const EMPTY_LOGS: InstanceLogEvent[] = [];
 
 interface LogConsoleProps {
   instanceId: string;
@@ -18,7 +21,7 @@ interface LogConsoleProps {
 const LEVELS = ["DEBUG", "INFO", "WARN", "ERROR", "FATAL"] as const;
 
 export function LogConsole({ instanceId }: LogConsoleProps) {
-  const logs = useAppStore((s) => s.logs[instanceId] ?? []);
+  const logs = useAppStore((s) => s.logs[instanceId] ?? EMPTY_LOGS);
   const status = useAppStore((s) => s.statuses[instanceId]?.status);
   const clearLogs = useAppStore((s) => s.clearLogs);
   const showToast = useAppStore((s) => s.showToast);

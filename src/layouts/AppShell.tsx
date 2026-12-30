@@ -4,36 +4,55 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Boxes,
   Check,
-  ChevronDown,
-  Compass,
   Copy,
+  Home,
   Minus,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Settings,
   Square,
+  Store,
   UserCog,
   Wifi,
   X,
 } from "lucide-react";
-import { useAppStore, type PageId } from "../stores/appStore";
+import { useAppStore } from "../stores/appStore";
 import { api, formatError } from "../lib/tauri";
-import { getDict } from "../i18n";
 import { TaskDrawer } from "../components/TaskDrawer";
 import { UpdateBanner } from "../components/UpdateBanner";
 import { ToastContainer } from "../components/ui/ToastContainer";
 import { Tooltip } from "../components/ui/Tooltip";
 import { PlayerHeadAvatar } from "../components/PlayerHeadAvatar";
+import { InstanceAvatar } from "../components/InstanceIconPicker";
+
+export function applyThemeAndAccent(theme: string, accentColor: string) {
+  const root = document.documentElement;
+  const accentMap: Record<string, [string, string, string]> = {
+    emerald: ["#34d399", "#10b981", "16, 185, 129"],
+    blue: ["#60a5fa", "#3b82f6", "59, 130, 246"],
+    violet: ["#a78bfa", "#8b5cf6", "139, 92, 246"],
+    amber: ["#fbbf24", "#f59e0b", "245, 158, 11"],
+    rose: ["#fb7185", "#f43f5e", "244, 63, 94"],
+    cyan: ["#22d3ee", "#06b6d4", "6, 182, 212"],
+  };
+  const [c400, c500, rgb] = accentMap[accentColor] ?? accentMap.emerald;
+  root.style.setProperty("--accent-400", c400);
+  root.style.setProperty("--accent-500", c500);
+  root.style.setProperty("--accent-rgb", rgb);
+
+  const isLight =
+    theme === "light" ||
+    (theme === "system" &&
+      window.matchMedia("(prefers-color-scheme: light)").matches);
+  root.classList.toggle("theme-light", isLight);
+}
 
 export function AppShell({ children }: { children: ReactNode }) {
   const page = useAppStore((s) => s.page);
   const setPage = useAppStore((s) => s.setPage);
-  const locale = useAppStore((s) => s.locale);
-  const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
-  const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed);
+  const selectedInstanceId = useAppStore((s) => s.selectedInstanceId);
+  const openInstance = useAppStore((s) => s.openInstance);
+  const setCreateModalOpen = useAppStore((s) => s.setCreateModalOpen);
   const pushToast = useAppStore((s) => s.pushToast);
-  const t = getDict(locale);
   const queryClient = useQueryClient();
 
   const [isMaximized, setIsMaximized] = useState(false);
@@ -44,6 +63,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const accountsQuery = useQuery({
     queryKey: ["accounts"],
     queryFn: () => api.listAccounts(),
+  });
+
+  const instancesQuery = useQuery({
+    queryKey: ["instances"],
+    queryFn: () => api.listInstances(),
   });
 
   const sysInfoQuery = useQuery({
@@ -67,10 +91,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       });
     },
     onError: (e) =>
-      pushToast({ type: "error", title: "Ошибка смены аккаунта", description: formatError(e) }),
+      pushToast({
+        type: "error",
+        title: "Ошибка смены аккаунта",
+        description: formatError(e),
+      }),
   });
 
-  // Load custom background image if configured
   useEffect(() => {
     const s = settingsQuery.data;
     if (s?.backgroundType === "image" && s.backgroundImagePath) {
@@ -83,29 +110,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     }
   }, [settingsQuery.data?.backgroundType, settingsQuery.data?.backgroundImagePath]);
 
-  // Apply live theme & accent CSS variables
   useEffect(() => {
     const s = settingsQuery.data;
     if (!s) return;
-    const root = document.documentElement;
-    const accentMap: Record<string, [string, string, string]> = {
-      emerald: ["#34d399", "#10b981", "16, 185, 129"],
-      blue: ["#60a5fa", "#3b82f6", "59, 130, 246"],
-      violet: ["#a78bfa", "#8b5cf6", "139, 92, 246"],
-      amber: ["#fbbf24", "#f59e0b", "245, 158, 11"],
-      rose: ["#fb7185", "#f43f5e", "244, 63, 94"],
-      cyan: ["#22d3ee", "#06b6d4", "6, 182, 212"],
-    };
-    const [c400, c500, rgb] = accentMap[s.accentColor] ?? accentMap.emerald;
-    root.style.setProperty("--accent-400", c400);
-    root.style.setProperty("--accent-500", c500);
-    root.style.setProperty("--accent-rgb", rgb);
-
-    const isLight =
-      s.theme === "light" ||
-      (s.theme === "system" &&
-        window.matchMedia("(prefers-color-scheme: light)").matches);
-    root.classList.toggle("theme-light", isLight);
+    applyThemeAndAccent(s.theme, s.accentColor);
   }, [settingsQuery.data]);
 
   useEffect(() => {
@@ -137,28 +145,19 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const accounts = accountsQuery.data ?? [];
   const activeAccount = accounts.find((a) => a.isActive) ?? accounts[0] ?? null;
-
-  // Note: "Accounts" removed from main nav list — managed from top Account Switcher!
-  const navItems: { id: PageId; label: string; icon: typeof Boxes }[] = [
-    { id: "instances", label: t.nav.instances, icon: Boxes },
-    {
-      id: "marketplace",
-      label: locale === "ru" ? "Маркетплейс" : "Marketplace",
-      icon: Compass,
-    },
-    {
-      id: "lan",
-      label: locale === "ru" ? "Серверы / LAN" : "Servers & LAN",
-      icon: Wifi,
-    },
-    { id: "settings", label: t.nav.settings, icon: Settings },
-  ];
+  const instances = instancesQuery.data ?? [];
 
   const bgBlur = settingsQuery.data?.backgroundBlur ?? 8;
   const bgDim = settingsQuery.data?.backgroundDim ?? 60;
+  const bgClass =
+    settingsQuery.data?.backgroundType === "solid"
+      ? "obsidian-solid"
+      : "obsidian-grid";
 
   return (
-    <div className="relative flex flex-col h-screen w-screen overflow-hidden obsidian-grid text-zinc-100 border border-white/[0.08]">
+    <div
+      className={`relative flex flex-col h-screen w-screen overflow-hidden ${bgClass} border border-white/[0.08]`}
+    >
       {/* Optional custom background image layer */}
       {bgImageUrl && (
         <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
@@ -175,24 +174,32 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      {/* Custom frameless Supex titlebar */}
+      {/* Custom frameless Supex titlebar (no harsh divider borders) */}
       <header
         data-tauri-drag-region
         onDoubleClick={handleToggleMaximize}
-        className="relative z-20 h-11 shrink-0 flex items-center justify-between px-4 border-b border-white/[0.07] bg-[#07080b]/85 backdrop-blur-md select-none"
+        style={{ backgroundColor: "var(--bg-titlebar)" }}
+        className="relative z-20 h-10 shrink-0 flex items-center justify-between px-3.5 backdrop-blur-md select-none"
       >
         <div
           data-tauri-drag-region
           className="flex items-center gap-2.5 pointer-events-none"
         >
-          <div className="w-6 h-6 rounded-lg bg-gradient-to-br from-emerald-400 to-emerald-600 flex items-center justify-center shadow-[0_0_16px_rgba(var(--accent-rgb,16,185,129),0.55)]">
-            <span className="text-zinc-950 font-black text-xs leading-none">S</span>
+          <div
+            style={{
+              background:
+                "linear-gradient(135deg, var(--accent-400), var(--accent-500))",
+              boxShadow: "0 0 16px rgba(var(--accent-rgb), 0.55)",
+            }}
+            className="w-5 h-5 rounded-md flex items-center justify-center"
+          >
+            <span className="text-zinc-950 font-black text-[11px] leading-none">
+              S
+            </span>
           </div>
-          <span className="text-xs font-bold tracking-tight text-zinc-100">
-            Supex
-          </span>
+          <span className="text-xs font-bold tracking-tight">Supex</span>
           {sysInfoQuery.data?.appVersion && (
-            <span className="glow-pill glow-pill-emerald !py-0.5 !px-2 !text-[10px] font-mono">
+            <span className="glow-pill glow-pill-accent !py-0.5 !px-2 !text-[10px] font-mono">
               v{sysInfoQuery.data.appVersion}
             </span>
           )}
@@ -202,7 +209,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={handleMinimize}
-            className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07] transition cursor-pointer"
+            className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
             title="Свернуть"
           >
             <Minus className="w-3.5 h-3.5" />
@@ -210,7 +217,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             onClick={handleToggleMaximize}
-            className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07] transition cursor-pointer"
+            className="w-8 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
             title={isMaximized ? "Восстановить" : "Развернуть"}
           >
             {isMaximized ? <Copy className="w-3 h-3" /> : <Square className="w-3 h-3" />}
@@ -228,65 +235,36 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       {/* Workspace body */}
       <div className="relative z-10 flex flex-1 min-h-0 overflow-hidden">
-        {/* Collapsible Obsidian Glass Sidebar */}
+        {/* XMCL-style Compact Vertical Icon Rail (Always compact, zero divider lines) */}
         <aside
-          className={`${
-            sidebarCollapsed ? "w-[74px]" : "w-60"
-          } shrink-0 border-r border-white/[0.07] bg-[#07080c]/75 backdrop-blur-xl flex flex-col transition-all duration-200`}
+          style={{ backgroundColor: "var(--bg-rail)" }}
+          className="w-[68px] shrink-0 backdrop-blur-xl flex flex-col items-center py-3 gap-2 select-none"
         >
-          {/* Top Account Switcher Card + Popover */}
-          <div ref={accountPopoverRef} className="relative p-3 border-b border-white/[0.06]">
+          {/* 1. Profile Head Avatar + Switcher Popover */}
+          <div ref={accountPopoverRef} className="relative flex justify-center">
             <Tooltip
-              label={activeAccount ? activeAccount.username : t.accounts.noAccount}
-              enabled={sidebarCollapsed}
+              label={
+                activeAccount
+                  ? `${activeAccount.username} (${activeAccount.accountType})`
+                  : "Войти / добавить аккаунт"
+              }
             >
               <button
                 type="button"
                 onClick={() => setAccountMenuOpen((v) => !v)}
-                className={`w-full flex items-center ${
-                  sidebarCollapsed ? "justify-center p-1.5" : "gap-3 p-2.5"
-                } rounded-2xl obsidian-panel hover:border-emerald-500/40 transition text-left cursor-pointer`}
+                className="p-0.5 rounded-2xl transition hover:scale-105 cursor-pointer"
               >
                 <PlayerHeadAvatar
                   skinUrl={activeAccount?.skinUrl}
                   username={activeAccount?.username ?? "Steve"}
-                  size={sidebarCollapsed ? 38 : 36}
+                  size={40}
+                  className="!rounded-full"
                 />
-                {!sidebarCollapsed && (
-                  <>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-xs font-semibold text-white truncate">
-                        {activeAccount ? activeAccount.username : t.accounts.noAccount}
-                      </div>
-                      <div className="text-[11px] text-zinc-400 truncate mt-0.5">
-                        {activeAccount
-                          ? activeAccount.accountType === "microsoft"
-                            ? "Microsoft"
-                            : activeAccount.accountType === "yggdrasil"
-                              ? "Yggdrasil"
-                              : t.accounts.offlineBadge
-                          : locale === "ru"
-                            ? "Войти / добавить"
-                            : "Sign in / add"}
-                      </div>
-                    </div>
-                    <ChevronDown
-                      className={`w-3.5 h-3.5 text-zinc-400 shrink-0 transition-transform ${
-                        accountMenuOpen ? "rotate-180" : ""
-                      }`}
-                    />
-                  </>
-                )}
               </button>
             </Tooltip>
 
-            {/* Account Switcher Popover */}
             {accountMenuOpen && (
-              <div
-                className={`absolute z-50 ${
-                  sidebarCollapsed ? "left-[70px] top-3" : "left-3 right-3 top-full mt-2"
-                } w-64 rounded-2xl obsidian-modal p-2 shadow-2xl space-y-1.5`}
-              >
+              <div className="absolute z-50 left-[64px] top-0 w-64 rounded-2xl obsidian-modal p-2 shadow-2xl space-y-1.5">
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
                   Профили Minecraft
                 </div>
@@ -294,7 +272,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <div className="max-h-52 overflow-y-auto space-y-1">
                   {accounts.length === 0 ? (
                     <div className="px-2.5 py-3 text-xs text-zinc-500 text-center">
-                      Нет добавленных профилей
+                      Нет профилей
                     </div>
                   ) : (
                     accounts.map((acc) => (
@@ -304,7 +282,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                         onClick={() => switchAccountMutation.mutate(acc.id)}
                         className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
                           acc.isActive
-                            ? "bg-emerald-500/15 border border-emerald-500/35 text-emerald-200"
+                            ? "accent-active border"
                             : "hover:bg-white/[0.06] border border-transparent text-zinc-200"
                         }`}
                       >
@@ -321,15 +299,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                             {acc.accountType}
                           </div>
                         </div>
-                        {acc.isActive && (
-                          <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                        )}
+                        {acc.isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
                       </button>
                     ))
                   )}
                 </div>
 
-                <div className="pt-1.5 border-t border-white/[0.08] space-y-1">
+                <div className="pt-1.5 space-y-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -338,79 +314,134 @@ export function AppShell({ children }: { children: ReactNode }) {
                     }}
                     className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-zinc-200 hover:bg-white/[0.06] transition cursor-pointer"
                   >
-                    <UserCog className="w-3.5 h-3.5 text-emerald-400" />
-                    Управление аккаунтами и скинами
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAccountMenuOpen(false);
-                      setPage("accounts");
-                    }}
-                    className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-medium text-emerald-300 hover:bg-emerald-500/10 transition cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    Добавить аккаунт
+                    <UserCog className="w-3.5 h-3.5" style={{ color: "var(--accent-400)" }} />
+                    Аккаунты и 3D-скины
                   </button>
                 </div>
               </div>
             )}
           </div>
 
-          {/* Navigation */}
-          <nav className="flex-1 p-3 space-y-1.5">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const active =
-                page === item.id ||
-                (item.id === "instances" && page === "instance-detail") ||
-                (item.id === "marketplace" && page === "marketplace-project");
-              return (
-                <Tooltip
-                  key={item.id}
-                  label={item.label}
-                  enabled={sidebarCollapsed}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setPage(item.id)}
-                    className={`w-full flex items-center ${
-                      sidebarCollapsed ? "justify-center px-0 py-3" : "gap-3 px-3.5 py-2.5"
-                    } rounded-2xl text-sm font-medium transition cursor-pointer ${
-                      active
-                        ? "text-emerald-200 bg-emerald-500/12 border border-emerald-400/35 shadow-[inset_0_0_18px_rgba(var(--accent-rgb,16,185,129),0.28),0_0_18px_-6px_rgba(var(--accent-rgb,16,185,129),0.4)]"
-                        : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent"
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
-                  </button>
-                </Tooltip>
-              );
-            })}
-          </nav>
-
-          {/* Collapse sidebar button at bottom */}
-          <div className="p-3 border-t border-white/[0.06]">
-            <Tooltip
-              label={sidebarCollapsed ? "Развернуть меню" : "Свернуть меню"}
-              enabled={sidebarCollapsed}
-            >
+          {/* 2. Home, Marketplace, All Instances */}
+          <div className="flex flex-col items-center gap-1.5 mt-1">
+            <Tooltip label="Главная">
               <button
                 type="button"
-                onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-                className={`w-full flex items-center ${
-                  sidebarCollapsed ? "justify-center" : "gap-2.5 px-3"
-                } py-2 rounded-xl text-xs text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] transition cursor-pointer`}
+                onClick={() => setPage("home")}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                  page === "home"
+                    ? "accent-active"
+                    : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+                }`}
               >
-                {sidebarCollapsed ? (
-                  <PanelLeftOpen className="w-4 h-4" />
-                ) : (
-                  <>
-                    <PanelLeftClose className="w-4 h-4" />
-                    <span>Свернуть панель</span>
-                  </>
-                )}
+                <Home className="w-5 h-5" />
+              </button>
+            </Tooltip>
+
+            <Tooltip label="Маркетплейс (Моды и сборки)">
+              <button
+                type="button"
+                onClick={() => setPage("marketplace")}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                  page === "marketplace" || page === "marketplace-project"
+                    ? "accent-active"
+                    : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+                }`}
+              >
+                <Store className="w-5 h-5" />
+              </button>
+            </Tooltip>
+
+            <Tooltip label="Все инстансы">
+              <button
+                type="button"
+                onClick={() => setPage("instances")}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                  page === "instances"
+                    ? "accent-active"
+                    : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+                }`}
+              >
+                <Boxes className="w-5 h-5" />
+              </button>
+            </Tooltip>
+          </div>
+
+          {/* 3. Small clean spacing gap -> Scrollable Instance Avatars (XMCL-style) */}
+          <div className="flex-1 min-h-0 w-full overflow-y-auto flex flex-col items-center gap-2 py-3">
+            {instances.map((inst) => {
+              const active =
+                page === "instance-detail" && selectedInstanceId === inst.id;
+              return (
+                <div
+                  key={inst.id}
+                  className="relative flex items-center justify-center w-full"
+                >
+                  {active && (
+                    <span
+                      style={{ backgroundColor: "var(--accent-400)" }}
+                      className="absolute left-0.5 w-1 h-6 rounded-full"
+                    />
+                  )}
+                  <Tooltip label={`${inst.name} (${inst.mcVersion})`}>
+                    <button
+                      type="button"
+                      onClick={() => openInstance(inst.id)}
+                      className={`p-0.5 rounded-2xl border-2 transition hover:scale-105 cursor-pointer ${
+                        active
+                          ? "border-[var(--accent-400)] shadow-[0_0_16px_rgba(var(--accent-rgb),0.45)]"
+                          : "border-transparent opacity-85 hover:opacity-100"
+                      }`}
+                    >
+                      <InstanceAvatar
+                        iconPath={inst.iconPath}
+                        iconDataUrl={inst.iconDataUrl}
+                        size={38}
+                      />
+                    </button>
+                  </Tooltip>
+                </div>
+              );
+            })}
+
+            <Tooltip label="Создать инстанс (Ctrl+N)">
+              <button
+                type="button"
+                onClick={() => setCreateModalOpen(true)}
+                className="w-10 h-10 rounded-2xl border border-dashed border-white/15 flex items-center justify-center text-zinc-400 hover:text-white hover:border-white/35 transition cursor-pointer shrink-0"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </Tooltip>
+          </div>
+
+          {/* 4. Bottom: Servers/LAN & Global Settings */}
+          <div className="flex flex-col items-center gap-1.5 mt-auto pt-1">
+            <Tooltip label="Серверы и LAN">
+              <button
+                type="button"
+                onClick={() => setPage("lan")}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                  page === "lan"
+                    ? "accent-active"
+                    : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+                }`}
+              >
+                <Wifi className="w-5 h-5" />
+              </button>
+            </Tooltip>
+
+            <Tooltip label="Глобальные настройки">
+              <button
+                type="button"
+                onClick={() => setPage("settings")}
+                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                  page === "settings"
+                    ? "accent-active"
+                    : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
+                }`}
+              >
+                <Settings className="w-5 h-5" />
               </button>
             </Tooltip>
           </div>

@@ -6,6 +6,7 @@ import type {
 } from "../lib/types";
 
 export type PageId =
+  | "home"
   | "instances"
   | "instance-detail"
   | "marketplace"
@@ -80,7 +81,7 @@ interface AppStore {
 }
 
 export const useAppStore = create<AppStore>((set) => ({
-  page: "instances",
+  page: "home",
   selectedInstanceId: null,
   selectedProject: null,
   detailTab: "overview",

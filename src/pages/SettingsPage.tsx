@@ -21,6 +21,7 @@ import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Switch } from "../components/ui/Switch";
+import { applyThemeAndAccent } from "../layouts/AppShell";
 import type { AppSettings } from "../lib/types";
 
 const JAVA_VERSIONS = [8, 17, 21] as const;
@@ -230,7 +231,11 @@ export function SettingsPage() {
                   <label className="block text-xs text-zinc-400 mb-1.5">Тема</label>
                   <CustomSelect
                     value={draft.theme}
-                    onChange={(theme) => setDraft({ ...draft, theme })}
+                    onChange={(theme) => {
+                      const next = { ...draft, theme };
+                      setDraft(next);
+                      applyThemeAndAccent(next.theme, next.accentColor);
+                    }}
                     options={[
                       { value: "dark", label: "Тёмная (Obsidian)" },
                       { value: "light", label: "Светлая" },
@@ -266,10 +271,14 @@ export function SettingsPage() {
                     <button
                       key={a.id}
                       type="button"
-                      onClick={() => setDraft({ ...draft, accentColor: a.id })}
+                      onClick={() => {
+                        const next = { ...draft, accentColor: a.id };
+                        setDraft(next);
+                        applyThemeAndAccent(next.theme, next.accentColor);
+                      }}
                       className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium transition cursor-pointer ${
                         draft.accentColor === a.id
-                          ? "border-white/50 bg-white/10 text-white"
+                          ? "accent-active"
                           : "border-white/10 bg-black/40 text-zinc-400 hover:text-zinc-200"
                       }`}
                     >

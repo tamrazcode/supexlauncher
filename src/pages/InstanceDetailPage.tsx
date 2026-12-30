@@ -24,7 +24,9 @@ import { CustomSelect } from "../components/ui/CustomSelect";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { Switch } from "../components/ui/Switch";
 import { InstanceIconPicker } from "../components/InstanceIconPicker";
-import type { CrashAnalysis, ResourceKind } from "../lib/types";
+import type { CrashAnalysis, InstanceLogEvent, ResourceKind } from "../lib/types";
+
+const EMPTY_LOGS: InstanceLogEvent[] = [];
 
 export function InstanceDetailPage() {
   const selectedId = useAppStore((s) => s.selectedInstanceId);
@@ -32,7 +34,9 @@ export function InstanceDetailPage() {
   const setDetailTab = useAppStore((s) => s.setDetailTab);
   const setPage = useAppStore((s) => s.setPage);
   const statuses = useAppStore((s) => s.statuses);
-  const logs = useAppStore((s) => (selectedId ? s.logs[selectedId] ?? [] : []));
+  const logs = useAppStore((s) =>
+    selectedId ? s.logs[selectedId] ?? EMPTY_LOGS : EMPTY_LOGS
+  );
   const locale = useAppStore((s) => s.locale);
   const showToast = useAppStore((s) => s.showToast);
   const t = getDict(locale);

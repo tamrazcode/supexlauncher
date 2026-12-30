@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { CheckCircle2, Download, X, XCircle } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
 import { api } from "../lib/tauri";
@@ -12,6 +13,21 @@ export function TaskDrawer() {
   const tasksMap = useAppStore((s) => s.tasks);
   const dismissTask = useAppStore((s) => s.dismissTask);
   const tasks = Object.values(tasksMap);
+
+  // Auto-dismiss finished tasks after 4 seconds so they never pile up
+  useEffect(() => {
+    const timers: number[] = [];
+    for (const task of tasks) {
+      if (task.status !== "running") {
+        const delay = task.status === "failed" ? 6500 : 3800;
+        const id = window.setTimeout(() => dismissTask(task.taskId), delay);
+        timers.push(id);
+      }
+    }
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [tasks, dismissTask]);
 
   if (tasks.length === 0) return null;
 
@@ -34,11 +50,17 @@ export function TaskDrawer() {
             <div className="flex items-start justify-between gap-2 mb-1.5">
               <div className="flex items-center gap-2 min-w-0">
                 {task.status === "completed" ? (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <CheckCircle2
+                    className="w-4 h-4 shrink-0"
+                    style={{ color: "var(--accent-400)" }}
+                  />
                 ) : task.status === "failed" || task.status === "cancelled" ? (
                   <XCircle className="w-4 h-4 text-red-400 shrink-0" />
                 ) : (
-                  <Download className="w-4 h-4 text-emerald-400 animate-pulse shrink-0" />
+                  <Download
+                    className="w-4 h-4 animate-pulse shrink-0"
+                    style={{ color: "var(--accent-400)" }}
+                  />
                 )}
                 <p className="text-xs font-medium text-zinc-100 truncate">
                   {task.title}
@@ -48,7 +70,7 @@ export function TaskDrawer() {
                 <button
                   onClick={() => api.cancelTask(task.taskId)}
                   className="text-zinc-500 hover:text-red-400 transition cursor-pointer"
-                  title="Cancel"
+                  title="Отменить"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -56,27 +78,30 @@ export function TaskDrawer() {
                 <button
                   onClick={() => dismissTask(task.taskId)}
                   className="text-zinc-500 hover:text-zinc-200 transition cursor-pointer"
-                  title="Dismiss"
+                  title="Скрыть"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
 
-            <div className="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mb-1.5">
-              <div
-                className={`h-full transition-all duration-150 ${
-                  task.status === "failed"
-                    ? "bg-red-500"
-                    : "bg-emerald-500"
-                }`}
-                style={{ width: `${task.status === "completed" ? 100 : pct}%` }}
-              />
-            </div>
+            {isRunning && (
+              <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden mb-1.5">
+                <div
+                  className="h-full transition-all duration-150"
+                  style={{
+                    width: `${pct}%`,
+                    backgroundColor: "var(--accent-500)",
+                  }}
+                />
+              </div>
+            )}
 
             <div className="flex items-center justify-between text-[11px] text-zinc-400 font-mono">
               <span>
-                {task.current}/{task.total} • {pct}%
+                {task.status === "completed"
+                  ? "Готово"
+                  : `${task.current}/${task.total} • ${pct}%`}
               </span>
               <span>
                 {isRunning && task.speedBps > 0

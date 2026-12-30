@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, events } from "./lib/tauri";
 import { useAppStore } from "./stores/appStore";
 import { AppShell } from "./layouts/AppShell";
+import { HomePage } from "./pages/HomePage";
 import { InstancesPage } from "./pages/InstancesPage";
 import { InstanceDetailPage } from "./pages/InstanceDetailPage";
 import { MarketplacePage } from "./pages/MarketplacePage";
@@ -74,6 +75,7 @@ export function App() {
 
   return (
     <AppShell>
+      {page === "home" && <HomePage />}
       {page === "instances" && <InstancesPage />}
       {page === "instance-detail" && <InstanceDetailPage />}
       {page === "marketplace" && <MarketplacePage />}
