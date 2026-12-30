@@ -524,14 +524,26 @@ pub async fn launch_instance(
     .await?;
 
     // 9. Assemble JVM + Game arguments with placeholders
-    let min_mem = instance
-        .min_memory_mb
-        .unwrap_or(settings.default_min_memory_mb)
-        .max(128);
-    let max_mem = instance
-        .max_memory_mb
-        .unwrap_or(settings.default_max_memory_mb)
-        .max(min_mem);
+    let min_mem = if instance.use_global_memory {
+        settings.default_min_memory_mb
+    } else {
+        instance
+            .min_memory_mb
+            .unwrap_or(settings.default_min_memory_mb)
+    }
+    .max(128);
+    let max_mem = if instance.use_global_memory {
+        settings.default_max_memory_mb
+    } else {
+        instance
+            .max_memory_mb
+            .unwrap_or(settings.default_max_memory_mb)
+    }
+    .max(min_mem);
+
+    let effective_width = instance.window_width.or(settings.default_window_width);
+    let effective_height = instance.window_height.or(settings.default_window_height);
+    let effective_fullscreen = instance.fullscreen || settings.default_fullscreen;
 
     let mut vars: HashMap<&str, String> = HashMap::new();
     vars.insert("auth_player_name", launch_auth.username.clone());
@@ -565,24 +577,32 @@ pub async fn launch_instance(
         "library_directory",
         paths.libraries_dir().to_string_lossy().to_string(),
     );
-    if let Some(w) = instance.window_width {
+    if let Some(w) = effective_width {
         vars.insert("resolution_width", w.to_string());
     }
-    if let Some(h) = instance.window_height {
+    if let Some(h) = effective_height {
         vars.insert("resolution_height", h.to_string());
     }
 
     let mut final_args: Vec<String> = Vec::new();
-    // Memory, Log4Shell protection & Authlib-Injector (if Yggdrasil)
+    // Memory, Log4Shell protection, JVM preset & Authlib-Injector (if Yggdrasil)
     final_args.push(format!("-Xms{}M", min_mem));
     final_args.push(format!("-Xmx{}M", max_mem));
     final_args.push("-Dlog4j2.formatMsgNoLookups=true".to_string());
+
+    let preset_name = instance
+        .jvm_preset
+        .as_deref()
+        .unwrap_or(settings.default_jvm_preset.as_str());
+    final_args.extend(crate::config::jvm_preset_flags(preset_name));
     final_args.extend(launch_auth.extra_jvm_args);
 
     // Custom JVM args (global + instance)
-    for a in &settings.default_jvm_args {
-        if !a.trim().is_empty() {
-            final_args.push(a.trim().to_string());
+    if instance.use_global_jvm_args {
+        for a in &settings.default_jvm_args {
+            if !a.trim().is_empty() {
+                final_args.push(a.trim().to_string());
+            }
         }
     }
     for a in &instance.jvm_args {
@@ -603,7 +623,6 @@ pub async fn launch_instance(
             final_args.push(substitute_placeholders(&a, &vars));
         }
     } else {
-        // Legacy format (1.7.10 - 1.12.2)
         final_args.push(format!(
             "-Djava.library.path={}",
             natives_dir.to_string_lossy()
@@ -618,7 +637,7 @@ pub async fn launch_instance(
             }
         }
         if has_custom_res {
-            if let (Some(w), Some(h)) = (instance.window_width, instance.window_height) {
+            if let (Some(w), Some(h)) = (effective_width, effective_height) {
                 final_args.push("--width".to_string());
                 final_args.push(w.to_string());
                 final_args.push("--height".to_string());
@@ -627,11 +646,52 @@ pub async fn launch_instance(
         }
     }
 
-    if instance.fullscreen {
+    if effective_fullscreen {
         final_args.push("--fullscreen".to_string());
     }
 
-    // 9. Spawn Minecraft process
+    // Quick Play (MC 1.20+ --quickPlaySingleplayer / --quickPlayMultiplayer)
+    if let (Some(qp_type), Some(qp_target)) =
+        (&instance.quick_play_type, &instance.quick_play_target)
+    {
+        if !qp_target.trim().is_empty() {
+            match qp_type.as_str() {
+                "singleplayer" => {
+                    final_args.push("--quickPlaySingleplayer".to_string());
+                    final_args.push(qp_target.trim().to_string());
+                }
+                "multiplayer" => {
+                    final_args.push("--quickPlayMultiplayer".to_string());
+                    final_args.push(qp_target.trim().to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    for ga in &instance.game_args {
+        if !ga.trim().is_empty() {
+            final_args.push(ga.trim().to_string());
+        }
+    }
+
+    // Optional Pre-launch hook
+    if let Some(pre_cmd) = instance
+        .pre_launch_command
+        .as_deref()
+        .or(settings.default_pre_launch_command.as_deref())
+        .filter(|s| !s.trim().is_empty())
+    {
+        emit_log(
+            &app,
+            &instance_id,
+            "launcher",
+            format!("[Supex] Running pre-launch command: {}", pre_cmd),
+        );
+        let _ = run_hook_command(pre_cmd, &inst_dir).await;
+    }
+
+    // 10. Spawn Minecraft process
     emit_status(&app, &instance_id, "launching", None, None);
     emit_log(
         &app,
@@ -648,6 +708,13 @@ pub async fn launch_instance(
         .args(&final_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    for (k, v) in &settings.default_env_vars {
+        cmd.env(k, v);
+    }
+    for (k, v) in &instance.env_vars {
+        cmd.env(k, v);
+    }
 
     #[cfg(windows)]
     {
@@ -736,6 +803,22 @@ pub async fn launch_instance(
         emit_status(&app_clone, &inst_id, status_label, exit_code, None);
     });
 
+    Ok(())
+}
+
+async fn run_hook_command(raw_cmd: &str, cwd: &Path) -> AppResult<()> {
+    #[cfg(windows)]
+    {
+        let mut c = Command::new("cmd");
+        c.args(["/C", raw_cmd]).current_dir(cwd).creation_flags(0x0800_0000);
+        let _ = c.status().await;
+    }
+    #[cfg(not(windows))]
+    {
+        let mut c = Command::new("sh");
+        c.args(["-c", raw_cmd]).current_dir(cwd);
+        let _ = c.status().await;
+    }
     Ok(())
 }
 

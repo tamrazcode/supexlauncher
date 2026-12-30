@@ -16,6 +16,7 @@ import type {
   JavaRuntime,
   LanWorldAnnouncement,
   LoaderVersionInfo,
+  MarketplaceProjectDetails,
   MarketplaceSearchResponse,
   MarketplaceVersion,
   McLogsUploadResult,
@@ -24,6 +25,7 @@ import type {
   ResourceKind,
   ScreenshotInfo,
   ServerPingResult,
+  StorageBreakdown,
   SystemInfo,
   TaskProgressEvent,
   UpdateInfo,
@@ -48,7 +50,13 @@ export const api = {
   updateAppSettings: (settings: AppSettings) =>
     invoke<AppSettings>("update_app_settings", { settings }),
   getSystemInfo: () => invoke<SystemInfo>("get_system_info"),
+  getStorageBreakdown: () => invoke<StorageBreakdown>("get_storage_breakdown"),
+  saveBackgroundImage: (dataUrl: string) =>
+    invoke<string>("save_background_image", { dataUrl }),
+  loadLocalImageDataUrl: (path: string) =>
+    invoke<string | null>("load_local_image_data_url", { path }),
   openPathInExplorer: (path: string) => invoke<void>("open_path_in_explorer", { path }),
+  openExternalUrl: (url: string) => invoke<void>("open_external_url", { url }),
 
   // Accounts
   listAccounts: () => invoke<Account[]>("list_accounts"),
@@ -102,6 +110,15 @@ export const api = {
   updateInstance: (request: UpdateInstanceRequest) =>
     invoke<Instance>("update_instance", { request }),
   deleteInstance: (id: string) => invoke<void>("delete_instance", { id }),
+  setInstanceIcon: (instanceId: string, iconValue: string | null) =>
+    invoke<Instance>("set_instance_icon", { instanceId, iconValue }),
+  cloneInstance: (
+    id: string,
+    newName: string,
+    copyWorlds: boolean,
+    copyConfigs: boolean
+  ) =>
+    invoke<Instance>("clone_instance", { id, newName, copyWorlds, copyConfigs }),
 
   // Launch & Tasks
   launchInstance: (instanceId: string, accountId?: string | null) =>
@@ -154,6 +171,30 @@ export const api = {
       projectId,
       mcVersion: mcVersion ?? null,
       loader: loader ?? null,
+    }),
+  marketplaceGetProjectDetails: (
+    source: string,
+    projectId: string,
+    curseforgeApiKey?: string | null
+  ) =>
+    invoke<MarketplaceProjectDetails>("marketplace_get_project_details", {
+      source,
+      projectId,
+      curseforgeApiKey: curseforgeApiKey ?? null,
+    }),
+  marketplaceInstallModpack: (params: {
+    source: string;
+    projectId: string;
+    versionId?: string | null;
+    nameOverride?: string | null;
+    iconUrl?: string | null;
+  }) =>
+    invoke<Instance>("marketplace_install_modpack", {
+      source: params.source,
+      projectId: params.projectId,
+      versionId: params.versionId ?? null,
+      nameOverride: params.nameOverride ?? null,
+      iconUrl: params.iconUrl ?? null,
     }),
   marketplaceInstallProject: (
     instanceId: string,

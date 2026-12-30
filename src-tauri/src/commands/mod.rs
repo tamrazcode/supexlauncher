@@ -9,7 +9,10 @@ use tauri::{AppHandle, Emitter, State};
 use crate::auth::microsoft::{self, DeviceCodeInfo, McProfile};
 use crate::auth::yggdrasil::{self, YggdrasilLoginResult, YggdrasilProfile};
 use crate::auth::{self, Account, CreateOfflineAccountRequest};
-use crate::config::{collect_system_info, AppSettings, SystemInfo};
+use crate::config::{
+    atomic_write, collect_storage_breakdown, collect_system_info, AppSettings, StorageBreakdown,
+    SystemInfo,
+};
 use crate::diagnostics::{self, CrashAnalysis, McLogsUploadResult};
 use crate::downloader::{ProgressCallback, TaskProgressEvent};
 use crate::error::{AppError, AppResult};
@@ -17,7 +20,7 @@ use crate::instances::{self, CreateInstanceRequest, Instance, UpdateInstanceRequ
 use crate::java::{self, JavaRuntime};
 use crate::launcher;
 use crate::marketplace::{
-    self, MarketplaceSearchResponse, MarketplaceVersion, ModUpdateReport,
+    self, MarketplaceProjectDetails, MarketplaceSearchResponse, MarketplaceVersion, ModUpdateReport,
 };
 use crate::p2p::{self, LanWorldAnnouncement};
 use crate::storage::{self, GcReport, InstalledResource, ResourceKind};
@@ -49,6 +52,55 @@ pub fn get_system_info(state: State<'_, AppState>) -> AppResult<SystemInfo> {
 }
 
 #[tauri::command]
+pub fn get_storage_breakdown(state: State<'_, AppState>) -> AppResult<StorageBreakdown> {
+    Ok(collect_storage_breakdown(&state.paths))
+}
+
+#[tauri::command]
+pub fn save_background_image(
+    state: State<'_, AppState>,
+    data_url: String,
+) -> AppResult<String> {
+    let (header, b64) = data_url
+        .split_once(',')
+        .ok_or_else(|| AppError::Validation("Invalid background image data URL".into()))?;
+    let ext = if header.contains("jpeg") || header.contains("jpg") {
+        "jpg"
+    } else if header.contains("webp") {
+        "webp"
+    } else {
+        "png"
+    };
+    let bytes = BASE64
+        .decode(b64)
+        .map_err(|_| AppError::Validation("Invalid base64 image".into()))?;
+    let dest = state.paths.theme_dir().join(format!("background.{}", ext));
+    atomic_write(&dest, &bytes)?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn load_local_image_data_url(path: String) -> AppResult<Option<String>> {
+    let p = Path::new(&path);
+    if !p.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(p)?;
+    let mime = match p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .as_deref()
+    {
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        _ => "image/png",
+    };
+    Ok(Some(format!("data:{};base64,{}", mime, BASE64.encode(bytes))))
+}
+
+#[tauri::command]
 pub fn open_path_in_explorer(path: String) -> AppResult<()> {
     let target = Path::new(&path);
     if !target.exists() {
@@ -65,6 +117,32 @@ pub fn open_path_in_explorer(path: String) -> AppResult<()> {
     #[cfg(target_os = "linux")]
     {
         Command::new("xdg-open").arg(&path).spawn()?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> AppResult<()> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+        return Err(AppError::Security("Only http/https URLs are allowed".into()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(trimmed).spawn()?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open").arg(trimmed).spawn()?;
     }
     Ok(())
 }
@@ -342,6 +420,26 @@ pub fn delete_instance(state: State<'_, AppState>, id: String) -> AppResult<()> 
     instances::delete_instance(&state.db, &state.paths, &id)
 }
 
+#[tauri::command]
+pub fn set_instance_icon(
+    state: State<'_, AppState>,
+    instance_id: String,
+    icon_value: Option<String>,
+) -> AppResult<Instance> {
+    instances::set_instance_icon(&state.db, &state.paths, &instance_id, icon_value)
+}
+
+#[tauri::command]
+pub fn clone_instance(
+    state: State<'_, AppState>,
+    id: String,
+    new_name: String,
+    copy_worlds: bool,
+    copy_configs: bool,
+) -> AppResult<Instance> {
+    instances::clone_instance(&state.db, &state.paths, &id, new_name, copy_worlds, copy_configs)
+}
+
 // ─── Launch & Tasks ───────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -415,12 +513,18 @@ pub async fn install_update(
     state: State<'_, AppState>,
     info: UpdateInfo,
 ) -> AppResult<String> {
+    let app_for_cb = app.clone();
     let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
-        let _ = app.emit("task://progress", evt);
+        let _ = app_for_cb.emit("task://progress", evt);
     });
-    let path =
-        updater::download_and_install_update(&state.downloader, &state.paths, info, Some(cb))
-            .await?;
+    let path = updater::download_and_install_update(
+        &app,
+        &state.downloader,
+        &state.paths,
+        info,
+        Some(cb),
+    )
+    .await?;
     Ok(path.to_string_lossy().to_string())
 }
 
@@ -536,6 +640,49 @@ pub async fn marketplace_get_versions(
         &project_id,
         mc_version.as_deref(),
         loader.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn marketplace_get_project_details(
+    state: State<'_, AppState>,
+    source: String,
+    project_id: String,
+    curseforge_api_key: Option<String>,
+) -> AppResult<MarketplaceProjectDetails> {
+    marketplace::get_project_details(
+        state.downloader.client(),
+        &source,
+        &project_id,
+        curseforge_api_key.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn marketplace_install_modpack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source: String,
+    project_id: String,
+    version_id: Option<String>,
+    name_override: Option<String>,
+    icon_url: Option<String>,
+) -> AppResult<Instance> {
+    let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
+        let _ = app.emit("task://progress", evt);
+    });
+    marketplace::install_modpack_from_marketplace(
+        &state.downloader,
+        &state.db,
+        &state.paths,
+        &source,
+        &project_id,
+        version_id.as_deref(),
+        name_override,
+        icon_url,
+        Some(cb),
     )
     .await
 }

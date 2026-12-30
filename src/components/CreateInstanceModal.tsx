@@ -4,6 +4,8 @@ import { Loader2, RefreshCw, Search, X } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
+import { CustomSelect } from "./ui/CustomSelect";
+import { InstanceIconPicker } from "./InstanceIconPicker";
 
 export function CreateInstanceModal() {
   const open = useAppStore((s) => s.createModalOpen);
@@ -15,6 +17,8 @@ export function CreateInstanceModal() {
 
   const [name, setName] = useState("");
   const [groupName, setGroupName] = useState("");
+  const [iconPath, setIconPath] = useState<string | null>("preset:emerald");
+  const [iconDataUrl, setIconDataUrl] = useState<string | null>(null);
   const [versionFilter, setVersionFilter] = useState<string>("release");
   const [versionSearch, setVersionSearch] = useState("");
   const [selectedVersion, setSelectedVersion] = useState<string>("");
@@ -69,6 +73,8 @@ export function CreateInstanceModal() {
         loaderType,
         loaderVersion: effectiveLoaderVersion,
         groupName: groupName.trim() || null,
+        iconPath: iconDataUrl ? null : iconPath,
+        iconDataUrl,
         minMemoryMb: 512,
         maxMemoryMb,
       }),
@@ -106,33 +112,43 @@ export function CreateInstanceModal() {
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                {t.createModal.name}
-              </label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={
-                  effectiveVersion
-                    ? `Minecraft ${effectiveVersion}`
-                    : t.createModal.namePlaceholder
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
-              />
-            </div>
+          <div className="flex items-center gap-4">
+            <InstanceIconPicker
+              iconPath={iconPath}
+              iconDataUrl={iconDataUrl}
+              onChange={(v) => {
+                setIconPath(v.iconPath);
+                setIconDataUrl(v.iconDataUrl);
+              }}
+            />
+            <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                  {t.createModal.name}
+                </label>
+                <input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={
+                    effectiveVersion
+                      ? `Minecraft ${effectiveVersion}`
+                      : t.createModal.namePlaceholder
+                  }
+                  className="w-full px-3 py-2 text-sm rounded-xl bg-black/50 border border-white/10 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                {t.createModal.group}
-              </label>
-              <input
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                placeholder={t.createModal.groupPlaceholder}
-                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
-              />
+              <div>
+                <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                  {t.createModal.group}
+                </label>
+                <input
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder={t.createModal.groupPlaceholder}
+                  className="w-full px-3 py-2 text-sm rounded-xl bg-black/50 border border-white/10 text-zinc-100 placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
             </div>
           </div>
 
@@ -276,17 +292,17 @@ export function CreateInstanceModal() {
                     Нет сборок {loaderType} для Minecraft {effectiveVersion}
                   </div>
                 ) : (
-                  <select
+                  <CustomSelect
                     value={effectiveLoaderVersion ?? ""}
-                    onChange={(e) => setLoaderVersion(e.target.value)}
-                    className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
-                  >
-                    {(loaderVersionsQuery.data ?? []).slice(0, 40).map((lv) => (
-                      <option key={lv.version} value={lv.version}>
-                        {lv.version} {lv.stable ? "(stable)" : ""}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setLoaderVersion}
+                    options={(loaderVersionsQuery.data ?? []).slice(0, 40).map((lv) => ({
+                      value: lv.version,
+                      label: lv.version,
+                      sublabel: lv.stable ? "stable" : undefined,
+                    }))}
+                    searchable
+                    className="w-full"
+                  />
                 )}
               </div>
             )}

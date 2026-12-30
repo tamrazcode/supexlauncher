@@ -9,6 +9,7 @@ export type PageId =
   | "instances"
   | "instance-detail"
   | "marketplace"
+  | "marketplace-project"
   | "lan"
   | "accounts"
   | "settings";
@@ -24,50 +25,85 @@ export type DetailTabId =
   | "console"
   | "settings";
 
+export type ToastType = "error" | "success" | "info" | "warning" | "progress";
+
+export interface ToastItem {
+  id: string;
+  type: ToastType;
+  title: string;
+  description?: string;
+  durationMs: number;
+  createdAt: number;
+  action?: {
+    label: string;
+    onClick: () => void;
+  };
+}
+
+export interface MarketplaceSelection {
+  source: "modrinth" | "curseforge";
+  projectId: string;
+  projectType: string;
+}
+
 const MAX_LOGS_PER_INSTANCE = 8000;
 
 interface AppStore {
   page: PageId;
   selectedInstanceId: string | null;
+  selectedProject: MarketplaceSelection | null;
   detailTab: DetailTabId;
   createModalOpen: boolean;
   locale: "ru" | "en";
+  sidebarCollapsed: boolean;
   tasks: Record<string, TaskProgressEvent>;
   statuses: Record<string, InstanceStatusEvent>;
   logs: Record<string, InstanceLogEvent[]>;
-  toast: { type: "error" | "success" | "info"; text: string } | null;
+  toasts: ToastItem[];
 
   setPage: (page: PageId) => void;
   openInstance: (id: string, tab?: DetailTabId) => void;
+  openMarketplaceProject: (sel: MarketplaceSelection) => void;
   setDetailTab: (tab: DetailTabId) => void;
   setCreateModalOpen: (open: boolean) => void;
   setLocale: (locale: "ru" | "en") => void;
+  setSidebarCollapsed: (collapsed: boolean) => void;
   upsertTask: (evt: TaskProgressEvent) => void;
   dismissTask: (taskId: string) => void;
   setInstanceStatus: (evt: InstanceStatusEvent) => void;
   appendLog: (evt: InstanceLogEvent) => void;
   clearLogs: (instanceId: string) => void;
-  showToast: (type: "error" | "success" | "info", text: string) => void;
-  clearToast: () => void;
+  pushToast: (toast: Omit<ToastItem, "id" | "createdAt" | "durationMs"> & { durationMs?: number }) => string;
+  removeToast: (id: string) => void;
+  /** Backwards-compatible shorthand for quick toast notifications */
+  showToast: (type: ToastType, text: string, description?: string) => string;
 }
 
 export const useAppStore = create<AppStore>((set) => ({
   page: "instances",
   selectedInstanceId: null,
+  selectedProject: null,
   detailTab: "overview",
   createModalOpen: false,
   locale: "ru",
+  sidebarCollapsed: localStorage.getItem("supex_sidebar_collapsed") === "true",
   tasks: {},
   statuses: {},
   logs: {},
-  toast: null,
+  toasts: [],
 
   setPage: (page) => set({ page }),
   openInstance: (id, tab = "overview") =>
     set({ page: "instance-detail", selectedInstanceId: id, detailTab: tab }),
+  openMarketplaceProject: (selectedProject) =>
+    set({ page: "marketplace-project", selectedProject }),
   setDetailTab: (detailTab) => set({ detailTab }),
   setCreateModalOpen: (createModalOpen) => set({ createModalOpen }),
   setLocale: (locale) => set({ locale }),
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    localStorage.setItem("supex_sidebar_collapsed", String(sidebarCollapsed));
+    set({ sidebarCollapsed });
+  },
 
   upsertTask: (evt) =>
     set((state) => ({
@@ -103,6 +139,42 @@ export const useAppStore = create<AppStore>((set) => ({
       logs: { ...state.logs, [instanceId]: [] },
     })),
 
-  showToast: (type, text) => set({ toast: { type, text } }),
-  clearToast: () => set({ toast: null }),
+  pushToast: (t) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const durationMs =
+      t.durationMs !== undefined
+        ? t.durationMs
+        : t.type === "error"
+          ? 7000
+          : t.type === "progress"
+            ? 0
+            : 4500;
+    const item: ToastItem = {
+      ...t,
+      id,
+      durationMs,
+      createdAt: Date.now(),
+    };
+    set((state) => ({
+      toasts: [...state.toasts.slice(-6), item],
+    }));
+    return id;
+  },
+
+  removeToast: (id) =>
+    set((state) => ({
+      toasts: state.toasts.filter((t) => t.id !== id),
+    })),
+
+  showToast: (type, text, description) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const durationMs = type === "error" ? 7000 : type === "progress" ? 0 : 4500;
+    set((state) => ({
+      toasts: [
+        ...state.toasts.slice(-6),
+        { id, type, title: text, description, durationMs, createdAt: Date.now() },
+      ],
+    }));
+    return id;
+  },
 }));

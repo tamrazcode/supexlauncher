@@ -131,6 +131,30 @@ impl Database {
                 )?;
             }
 
+            if current_version < 2 {
+                // Safely add Phase 7+ per-instance columns (tags, presets, hooks, Quick Play)
+                let alter_stmts = [
+                    "ALTER TABLE instances ADD COLUMN tags TEXT NOT NULL DEFAULT '[]'",
+                    "ALTER TABLE instances ADD COLUMN jvm_preset TEXT",
+                    "ALTER TABLE instances ADD COLUMN game_args TEXT NOT NULL DEFAULT '[]'",
+                    "ALTER TABLE instances ADD COLUMN env_vars TEXT NOT NULL DEFAULT '{}'",
+                    "ALTER TABLE instances ADD COLUMN pre_launch_command TEXT",
+                    "ALTER TABLE instances ADD COLUMN post_exit_command TEXT",
+                    "ALTER TABLE instances ADD COLUMN wrapper_command TEXT",
+                    "ALTER TABLE instances ADD COLUMN quick_play_type TEXT",
+                    "ALTER TABLE instances ADD COLUMN quick_play_target TEXT",
+                    "ALTER TABLE instances ADD COLUMN use_global_memory INTEGER NOT NULL DEFAULT 0",
+                    "ALTER TABLE instances ADD COLUMN use_global_jvm_args INTEGER NOT NULL DEFAULT 1",
+                ];
+                for stmt in alter_stmts {
+                    let _ = conn.execute(stmt, []);
+                }
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (2, ?1)",
+                    params![Utc::now().timestamp()],
+                )?;
+            }
+
             Ok(())
         })
     }

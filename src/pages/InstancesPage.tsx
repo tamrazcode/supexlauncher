@@ -2,7 +2,6 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
-  Boxes,
   Clock,
   FolderOpen,
   LayoutGrid,
@@ -14,11 +13,11 @@ import {
   Sparkles,
   Square,
   Terminal,
-  Wrench,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
+import { InstanceAvatar } from "../components/InstanceIconPicker";
 
 function formatPlaytime(seconds: number, locale: string): string {
   if (seconds < 60) return locale === "ru" ? "< 1 мин" : "< 1 min";
@@ -229,13 +228,11 @@ export function InstancesPage() {
                 <div className="relative z-10 space-y-4">
                   {/* Top icon tile + status pill */}
                   <div className="flex items-start justify-between gap-2">
-                    <div className="glow-icon-tile text-zinc-200">
-                      {inst.loaderType === "vanilla" ? (
-                        <Boxes className="w-4 h-4 text-emerald-300" />
-                      ) : (
-                        <Wrench className="w-4 h-4 text-zinc-200" />
-                      )}
-                    </div>
+                    <InstanceAvatar
+                      iconPath={inst.iconPath}
+                      iconDataUrl={inst.iconDataUrl}
+                      size={44}
+                    />
                     {statusBadge(inst.id) ?? (
                       <span className={`glow-pill ${pillTone} capitalize`}>
                         {inst.loaderType}
@@ -332,9 +329,11 @@ export function InstancesPage() {
                 className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-white/[0.03] transition cursor-pointer"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="glow-icon-tile !w-9 !h-9">
-                    <Boxes className="w-4 h-4 text-emerald-300" />
-                  </div>
+                  <InstanceAvatar
+                    iconPath={inst.iconPath}
+                    iconDataUrl={inst.iconDataUrl}
+                    size={38}
+                  />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-white truncate">
                       {inst.name}

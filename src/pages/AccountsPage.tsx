@@ -10,7 +10,6 @@ import {
   ShieldCheck,
   Trash2,
   Upload,
-  User,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
@@ -21,6 +20,7 @@ import type {
   YggdrasilLoginResult,
 } from "../lib/types";
 import { SkinViewer3D } from "../components/SkinViewer3D";
+import { PlayerHeadAvatar } from "../components/PlayerHeadAvatar";
 
 const YGGDRASIL_PRESETS = [
   { label: "Ely.by", url: "https://authserver.ely.by/api/authlib-injector" },
@@ -120,7 +120,7 @@ export function AccountsPage() {
       setDeviceCode(info);
       setMsPolling(true);
       await navigator.clipboard.writeText(info.userCode).catch(() => {});
-      window.open(info.verificationUri, "_blank");
+      await api.openExternalUrl(info.verificationUri).catch(() => {});
       showToast("info", `Код ${info.userCode} скопирован в буфер обмена`);
     } catch (e) {
       showToast("error", formatError(e));
@@ -330,15 +330,14 @@ export function AccountsPage() {
                           <Copy className="w-3.5 h-3.5" />
                           Копировать
                         </button>
-                        <a
-                          href={deviceCode.verificationUri}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 text-zinc-950 text-xs font-semibold hover:bg-sky-400"
+                        <button
+                          type="button"
+                          onClick={() => api.openExternalUrl(deviceCode.verificationUri)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 text-zinc-950 text-xs font-semibold hover:bg-sky-400 cursor-pointer"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           Открыть microsoft.com/link
-                        </a>
+                        </button>
                       </div>
                     </div>
                   )}
@@ -518,9 +517,11 @@ export function AccountsPage() {
                 }`}
               >
                 <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-zinc-800 flex items-center justify-center text-emerald-400 shrink-0">
-                    <User className="w-5 h-5" />
-                  </div>
+                  <PlayerHeadAvatar
+                    skinUrl={acc.skinUrl}
+                    username={acc.username}
+                    size={40}
+                  />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-semibold text-sm text-zinc-100 truncate">

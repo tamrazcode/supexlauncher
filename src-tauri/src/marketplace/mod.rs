@@ -52,11 +52,53 @@ pub struct MarketplaceDependency {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct MarketplaceGalleryImage {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub featured: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceProjectDetails {
+    pub id: String,
+    pub slug: String,
+    pub source: String,
+    pub project_type: String,
+    pub title: String,
+    pub description: String,
+    pub body: String,
+    pub body_format: String, // "markdown" | "html"
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub followers: u64,
+    pub updated: Option<String>,
+    pub license: Option<String>,
+    pub categories: Vec<String>,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub client_side: Option<String>,
+    pub server_side: Option<String>,
+    pub website_url: String,
+    pub source_url: Option<String>,
+    pub wiki_url: Option<String>,
+    pub discord_url: Option<String>,
+    pub issues_url: Option<String>,
+    pub gallery: Vec<MarketplaceGalleryImage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MarketplaceVersion {
     pub id: String,
     pub project_id: String,
     pub name: String,
     pub version_number: String,
+    pub version_type: String, // "release" | "beta" | "alpha"
+    pub changelog: Option<String>,
+    pub date_published: Option<String>,
+    pub downloads: u64,
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
     pub download_url: String,
@@ -100,6 +142,14 @@ struct MrVersion {
     project_id: String,
     name: String,
     version_number: String,
+    #[serde(default)]
+    version_type: Option<String>,
+    #[serde(default)]
+    changelog: Option<String>,
+    #[serde(default)]
+    date_published: Option<String>,
+    #[serde(default)]
+    downloads: u64,
     #[serde(default)]
     game_versions: Vec<String>,
     #[serde(default)]
@@ -235,6 +285,10 @@ fn map_mr_version(v: MrVersion) -> Option<MarketplaceVersion> {
         project_id: v.project_id,
         name: v.name,
         version_number: v.version_number,
+        version_type: v.version_type.unwrap_or_else(|| "release".into()),
+        changelog: v.changelog,
+        date_published: v.date_published,
+        downloads: v.downloads,
         game_versions: v.game_versions,
         loaders: v.loaders,
         download_url: primary.url.clone(),
@@ -508,6 +562,8 @@ pub async fn install_mrpack(
             loader_version,
             group_name: Some("Modpacks".into()),
             description: index.summary,
+            icon_path: None,
+            icon_data_url: None,
             java_path: None,
             min_memory_mb: Some(512),
             max_memory_mb: Some(4096),
@@ -668,6 +724,8 @@ pub async fn search_curseforge(
         "modpack" => 4471,
         "resourcepack" => 12,
         "shader" => 6552,
+        "world" => 17,
+        "datapack" => 6945,
         _ => 6, // Mods
     };
 
@@ -754,4 +812,366 @@ pub async fn search_curseforge(
         hits,
         total_hits: total,
     })
+}
+
+/// Fetches full project details (body, gallery, links, versions, loaders) from Modrinth or CurseForge.
+pub async fn get_project_details(
+    client: &Client,
+    source: &str,
+    project_id: &str,
+    curseforge_api_key: Option<&str>,
+) -> AppResult<MarketplaceProjectDetails> {
+    if source == "curseforge" {
+        let key = curseforge_api_key.unwrap_or("").trim();
+        if key.is_empty() {
+            return Err(AppError::Validation(
+                "Укажите CurseForge API Key в Настройках -> Сеть.".into(),
+            ));
+        }
+        let mod_resp: serde_json::Value = client
+            .get(format!("{}/mods/{}", CURSEFORGE_API, project_id))
+            .header("x-api-key", key)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let data = mod_resp
+            .get("data")
+            .ok_or_else(|| AppError::NotFound("CurseForge project not found".into()))?;
+
+        let desc_resp: serde_json::Value = client
+            .get(format!("{}/mods/{}/description", CURSEFORGE_API, project_id))
+            .header("x-api-key", key)
+            .send()
+            .await?
+            .json()
+            .await
+            .unwrap_or_else(|_| json!({}));
+
+        let body = desc_resp
+            .get("data")
+            .and_then(|d| d.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        let gallery = data
+            .get("screenshots")
+            .and_then(|s| s.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|s| {
+                        Some(MarketplaceGalleryImage {
+                            url: s.get("url")?.as_str()?.to_string(),
+                            title: s.get("title").and_then(|t| t.as_str()).map(String::from),
+                            description: s
+                                .get("description")
+                                .and_then(|d| d.as_str())
+                                .map(String::from),
+                            featured: false,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let slug = data
+            .get("slug")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string();
+        let class_id = data.get("classId").and_then(|x| x.as_u64()).unwrap_or(6);
+        let project_type = match class_id {
+            4471 => "modpack",
+            12 => "resourcepack",
+            6552 => "shader",
+            17 => "world",
+            6945 => "datapack",
+            _ => "mod",
+        }
+        .to_string();
+
+        return Ok(MarketplaceProjectDetails {
+            id: project_id.to_string(),
+            slug: slug.clone(),
+            source: "curseforge".into(),
+            project_type,
+            title: data
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            description: data
+                .get("summary")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string(),
+            body,
+            body_format: "html".into(),
+            icon_url: data
+                .get("logo")
+                .and_then(|l| l.get("url"))
+                .and_then(|u| u.as_str())
+                .map(String::from),
+            downloads: data
+                .get("downloadCount")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(0),
+            followers: 0,
+            updated: data
+                .get("dateModified")
+                .and_then(|x| x.as_str())
+                .map(String::from),
+            license: None,
+            categories: data
+                .get("categories")
+                .and_then(|c| c.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.get("name").and_then(|n| n.as_str()).map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            game_versions: vec![],
+            loaders: vec![],
+            client_side: None,
+            server_side: None,
+            website_url: data
+                .get("links")
+                .and_then(|l| l.get("websiteUrl"))
+                .and_then(|u| u.as_str())
+                .map(String::from)
+                .unwrap_or_else(|| format!("https://www.curseforge.com/minecraft/mc-mods/{}", slug)),
+            source_url: data
+                .get("links")
+                .and_then(|l| l.get("sourceUrl"))
+                .and_then(|u| u.as_str())
+                .map(String::from),
+            wiki_url: data
+                .get("links")
+                .and_then(|l| l.get("wikiUrl"))
+                .and_then(|u| u.as_str())
+                .map(String::from),
+            discord_url: None,
+            issues_url: data
+                .get("links")
+                .and_then(|l| l.get("issuesUrl"))
+                .and_then(|u| u.as_str())
+                .map(String::from),
+            gallery,
+        });
+    }
+
+    // Modrinth GET /v2/project/{id}
+    let raw: serde_json::Value = client
+        .get(format!("{}/project/{}", MODRINTH_API, project_id))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let slug = raw
+        .get("slug")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let project_type = raw
+        .get("project_type")
+        .and_then(|x| x.as_str())
+        .unwrap_or("mod")
+        .to_string();
+
+    let gallery = raw
+        .get("gallery")
+        .and_then(|g| g.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    Some(MarketplaceGalleryImage {
+                        url: item.get("url")?.as_str()?.to_string(),
+                        title: item.get("title").and_then(|t| t.as_str()).map(String::from),
+                        description: item
+                            .get("description")
+                            .and_then(|d| d.as_str())
+                            .map(String::from),
+                        featured: item
+                            .get("featured")
+                            .and_then(|f| f.as_bool())
+                            .unwrap_or(false),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let str_vec = |key: &str| -> Vec<String> {
+        raw.get(key)
+            .and_then(|a| a.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+
+    Ok(MarketplaceProjectDetails {
+        id: raw
+            .get("id")
+            .and_then(|x| x.as_str())
+            .unwrap_or(project_id)
+            .to_string(),
+        website_url: format!("https://modrinth.com/{}/{}", project_type, slug),
+        slug,
+        source: "modrinth".into(),
+        project_type,
+        title: raw
+            .get("title")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        description: raw
+            .get("description")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        body: raw
+            .get("body")
+            .and_then(|x| x.as_str())
+            .unwrap_or("")
+            .to_string(),
+        body_format: "markdown".into(),
+        icon_url: raw
+            .get("icon_url")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        downloads: raw.get("downloads").and_then(|x| x.as_u64()).unwrap_or(0),
+        followers: raw.get("followers").and_then(|x| x.as_u64()).unwrap_or(0),
+        updated: raw
+            .get("updated")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        license: raw
+            .get("license")
+            .and_then(|l| l.get("name").or_else(|| l.get("id")))
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        categories: str_vec("categories"),
+        game_versions: str_vec("game_versions"),
+        loaders: str_vec("loaders"),
+        client_side: raw
+            .get("client_side")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        server_side: raw
+            .get("server_side")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        source_url: raw
+            .get("source_url")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        wiki_url: raw
+            .get("wiki_url")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        discord_url: raw
+            .get("discord_url")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        issues_url: raw
+            .get("issues_url")
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        gallery,
+    })
+}
+
+/// 1-Click Modpack Installer from Modrinth (downloads .mrpack + installs instance + downloads icon).
+pub async fn install_modpack_from_marketplace(
+    downloader: &Downloader,
+    db: &Database,
+    paths: &LauncherPaths,
+    source: &str,
+    project_id: &str,
+    version_id: Option<&str>,
+    name_override: Option<String>,
+    icon_url: Option<String>,
+    on_progress: Option<ProgressCallback>,
+) -> AppResult<Instance> {
+    if source != "modrinth" {
+        return Err(AppError::Validation(
+            "1-клик установка модпаков напрямую поддерживается для Modrinth; для CurseForge импортируйте .zip/.mrpack.".into(),
+        ));
+    }
+
+    let chosen: MarketplaceVersion = if let Some(vid) = version_id.filter(|s| !s.trim().is_empty())
+    {
+        let raw: MrVersion = downloader
+            .client()
+            .get(format!("{}/version/{}", MODRINTH_API, vid))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        map_mr_version(raw)
+            .ok_or_else(|| AppError::NotFound("У выбранной версии модпака нет файла".into()))?
+    } else {
+        let versions = get_modrinth_versions(downloader.client(), project_id, None, None).await?;
+        versions
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::NotFound("Версии модпака не найдены".into()))?
+    };
+
+    let tmp_pack = paths.temp_dir().join(&chosen.file_name);
+    downloader
+        .download_single(
+            &format!("mrpack-dl-{}", chosen.id),
+            &format!("Загрузка {}", chosen.name),
+            "downloading",
+            DownloadItem {
+                url: chosen.download_url,
+                dest: tmp_pack.clone(),
+                sha1: chosen.sha1,
+                sha256: None,
+                size: chosen.size,
+            },
+            on_progress.clone(),
+        )
+        .await?;
+
+    let mut inst = install_mrpack(
+        downloader,
+        db,
+        paths,
+        &tmp_pack,
+        name_override,
+        on_progress,
+    )
+    .await?;
+    let _ = fs::remove_file(&tmp_pack);
+
+    // Download project icon into the newly created instance directory
+    if let Some(url) = icon_url.filter(|s| s.starts_with("http")) {
+        if let Ok(resp) = downloader.client().get(&url).send().await {
+            if let Ok(bytes) = resp.bytes().await {
+                let icon_file = PathBuf::from(&inst.dir_path).join("icon.png");
+                if crate::config::atomic_write(&icon_file, &bytes).is_ok() {
+                    if let Ok(updated) = instances::set_instance_icon(
+                        db,
+                        paths,
+                        &inst.id,
+                        Some(icon_file.to_string_lossy().to_string()),
+                    ) {
+                        inst = updated;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(inst)
 }

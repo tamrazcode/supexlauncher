@@ -6,6 +6,7 @@ import { AppShell } from "./layouts/AppShell";
 import { InstancesPage } from "./pages/InstancesPage";
 import { InstanceDetailPage } from "./pages/InstanceDetailPage";
 import { MarketplacePage } from "./pages/MarketplacePage";
+import { MarketplaceProjectPage } from "./pages/MarketplaceProjectPage";
 import { LanMultiplayerPage } from "./pages/LanMultiplayerPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -25,8 +26,6 @@ export function App() {
   const upsertTask = useAppStore((s) => s.upsertTask);
   const appendLog = useAppStore((s) => s.appendLog);
   const setInstanceStatus = useAppStore((s) => s.setInstanceStatus);
-  const clearToast = useAppStore((s) => s.clearToast);
-  const toast = useAppStore((s) => s.toast);
   const queryClient = useQueryClient();
 
   // Load initial locale & subscribe to backend events
@@ -58,13 +57,6 @@ export function App() {
     };
   }, [appendLog, queryClient, setInstanceStatus, setLocale, upsertTask]);
 
-  // Auto-dismiss toasts
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(() => clearToast(), 4500);
-    return () => window.clearTimeout(timer);
-  }, [toast, clearToast]);
-
   // Global keyboard shortcuts (Ctrl+N, Ctrl+,)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -85,6 +77,7 @@ export function App() {
       {page === "instances" && <InstancesPage />}
       {page === "instance-detail" && <InstanceDetailPage />}
       {page === "marketplace" && <MarketplacePage />}
+      {page === "marketplace-project" && <MarketplaceProjectPage />}
       {page === "lan" && <LanMultiplayerPage />}
       {page === "accounts" && <AccountsPage />}
       {page === "settings" && <SettingsPage />}

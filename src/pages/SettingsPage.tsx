@@ -1,26 +1,64 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Cpu,
   Download,
+  ExternalLink,
   FolderOpen,
+  Globe,
+  HardDrive,
+  Info,
   Loader2,
+  Palette,
   RefreshCw,
   Save,
+  Sliders,
+  Trash2,
+  Upload,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
+import { CustomSelect } from "../components/ui/CustomSelect";
+import { Switch } from "../components/ui/Switch";
 import type { AppSettings } from "../lib/types";
 
 const JAVA_VERSIONS = [8, 17, 21] as const;
 
+const ACCENT_PRESETS = [
+  { id: "emerald", label: "Изумруд", swatch: "bg-emerald-400" },
+  { id: "blue", label: "Синий", swatch: "bg-blue-400" },
+  { id: "violet", label: "Фиолетовый", swatch: "bg-violet-400" },
+  { id: "amber", label: "Янтарь", swatch: "bg-amber-400" },
+  { id: "rose", label: "Розовый", swatch: "bg-rose-400" },
+  { id: "cyan", label: "Бирюзовый", swatch: "bg-cyan-400" },
+];
+
+type SettingsSection =
+  | "appearance"
+  | "general"
+  | "java"
+  | "network"
+  | "storage"
+  | "about";
+
+function formatSize(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
 export function SettingsPage() {
   const locale = useAppStore((s) => s.locale);
   const setLocale = useAppStore((s) => s.setLocale);
-  const showToast = useAppStore((s) => s.showToast);
+  const pushToast = useAppStore((s) => s.pushToast);
   const t = getDict(locale);
   const queryClient = useQueryClient();
+
+  const [section, setSection] = useState<SettingsSection>("appearance");
+  const [draft, setDraft] = useState<AppSettings | null>(null);
+  const [installingMajor, setInstallingMajor] = useState<number | null>(null);
+  const bgInputRef = useRef<HTMLInputElement>(null);
 
   const settingsQuery = useQuery({
     queryKey: ["app-settings"],
@@ -32,13 +70,16 @@ export function SettingsPage() {
     queryFn: () => api.getSystemInfo(),
   });
 
+  const storageQuery = useQuery({
+    queryKey: ["storage-breakdown"],
+    queryFn: () => api.getStorageBreakdown(),
+    enabled: section === "storage",
+  });
+
   const javaQuery = useQuery({
     queryKey: ["java-runtimes"],
     queryFn: () => api.listJavaRuntimes(),
   });
-
-  const [draft, setDraft] = useState<AppSettings | null>(null);
-  const [installingMajor, setInstallingMajor] = useState<number | null>(null);
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -51,36 +92,62 @@ export function SettingsPage() {
     onSuccess: (saved) => {
       queryClient.setQueryData(["app-settings"], saved);
       setLocale(saved.locale === "en" ? "en" : "ru");
-      showToast("success", t.detail.saved);
+      pushToast({ type: "success", title: t.detail.saved });
     },
-    onError: (e) => showToast("error", formatError(e)),
+    onError: (e) =>
+      pushToast({ type: "error", title: "Ошибка сохранения", description: formatError(e) }),
   });
 
   const detectMutation = useMutation({
     mutationFn: () => api.detectJavaRuntimes(),
     onSuccess: (list) => {
       queryClient.setQueryData(["java-runtimes"], list);
-      showToast(
-        "success",
-        locale === "ru"
-          ? `Найдено Java-рантаймов: ${list.length}`
-          : `Detected ${list.length} Java runtimes`
-      );
+      pushToast({
+        type: "success",
+        title: `Найдено Java-рантаймов: ${list.length}`,
+      });
     },
-    onError: (e) => showToast("error", formatError(e)),
+    onError: (e) =>
+      pushToast({ type: "error", title: "Ошибка поиска Java", description: formatError(e) }),
   });
 
   const handleInstallJava = async (major: number) => {
     setInstallingMajor(major);
+    pushToast({
+      type: "info",
+      title: `Начата установка Adoptium Temurin Java ${major}`,
+    });
     try {
       await api.installAdoptiumJava(major);
       await queryClient.invalidateQueries({ queryKey: ["java-runtimes"] });
-      showToast("success", `Adoptium Temurin Java ${major} установлена`);
+      pushToast({ type: "success", title: `Adoptium Temurin Java ${major} установлена` });
     } catch (e) {
-      showToast("error", formatError(e));
+      pushToast({ type: "error", title: "Ошибка установки Java", description: formatError(e) });
     } finally {
       setInstallingMajor(null);
     }
+  };
+
+  const handleBackgroundFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !draft) return;
+    const reader = new FileReader();
+    reader.onload = async () => {
+      try {
+        const savedPath = await api.saveBackgroundImage(String(reader.result));
+        const next = {
+          ...draft,
+          backgroundType: "image",
+          backgroundImagePath: savedPath,
+        };
+        setDraft(next);
+        saveMutation.mutate(next);
+      } catch (err) {
+        pushToast({ type: "error", title: "Ошибка загрузки фона", description: formatError(err) });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
   };
 
   if (!draft) {
@@ -96,246 +163,595 @@ export function SettingsPage() {
     Math.max(4096, Math.floor((sysInfoQuery.data?.totalMemoryMb ?? 16384) / 512) * 512)
   );
 
+  const navTabs: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
+    { id: "appearance", label: "Внешний вид", icon: Palette },
+    { id: "general", label: "Общие", icon: Sliders },
+    { id: "java", label: "Java и JVM", icon: Cpu },
+    { id: "network", label: "Сеть и маркетплейс", icon: Globe },
+    { id: "storage", label: "Хранилище", icon: HardDrive },
+    { id: "about", label: "О программе", icon: Info },
+  ];
+
   return (
-    <div className="space-y-6 max-w-3xl">
-      <h1 className="text-2xl font-bold tracking-tight text-zinc-100">
-        {t.settings.title}
-      </h1>
-
-      {/* General & Downloads */}
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-zinc-100">
-          {t.settings.general}
-        </h2>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs text-zinc-400 mb-1.5">
-              {t.settings.language}
-            </label>
-            <select
-              value={draft.locale}
-              onChange={(e) => setDraft({ ...draft, locale: e.target.value })}
-              className="w-full px-3 py-2 text-sm rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-100"
-            >
-              <option value="ru">Русский</option>
-              <option value="en">English</option>
-            </select>
-          </div>
-
-          <div>
-            <div className="flex justify-between text-xs mb-1.5">
-              <span className="text-zinc-400">{t.settings.maxDownloads}</span>
-              <span className="font-mono text-emerald-300">
-                {draft.maxConcurrentDownloads}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={2}
-              max={24}
-              value={draft.maxConcurrentDownloads}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  maxConcurrentDownloads: Number(e.target.value),
-                })
-              }
-              className="w-full accent-emerald-500 mt-2"
-            />
-          </div>
-        </div>
-
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex justify-between text-xs mb-1.5">
-            <span className="text-zinc-400">{t.settings.defaultRam}</span>
-            <span className="font-mono text-emerald-300">
-              {draft.defaultMaxMemoryMb} MB
-              {sysInfoQuery.data && (
-                <span className="text-zinc-500">
-                  {" "}
-                  / {sysInfoQuery.data.totalMemoryMb} MB RAM
-                </span>
-              )}
-            </span>
-          </div>
-          <input
-            type="range"
-            min={1024}
-            max={maxSystemRam}
-            step={512}
-            value={draft.defaultMaxMemoryMb}
-            onChange={(e) =>
-              setDraft({ ...draft, defaultMaxMemoryMb: Number(e.target.value) })
-            }
-            className="w-full accent-emerald-500"
-          />
+          <h1 className="text-2xl font-bold tracking-tight text-white">
+            {t.settings.title}
+          </h1>
+          <p className="text-sm text-zinc-400">
+            Персонализация, Java/JVM по умолчанию, сеть, зеркала и хранилище
+          </p>
         </div>
 
-        <div className="flex justify-end pt-2">
-          <button
-            onClick={() => saveMutation.mutate(draft)}
-            disabled={saveMutation.isPending}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold transition cursor-pointer"
-          >
-            <Save className="w-3.5 h-3.5" />
-            {t.settings.saveSettings}
-          </button>
-        </div>
-      </section>
+        <button
+          type="button"
+          onClick={() => saveMutation.mutate(draft)}
+          disabled={saveMutation.isPending}
+          className="btn-luminous px-5 py-2.5 text-xs"
+        >
+          <Save className="w-3.5 h-3.5" />
+          {t.settings.saveSettings}
+        </button>
+      </div>
 
-      {/* Java Runtimes */}
-      <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <Cpu className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">
-              {t.settings.java}
-            </h2>
-          </div>
-
-          <button
-            onClick={() => detectMutation.mutate()}
-            disabled={detectMutation.isPending}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-700 bg-zinc-900 text-xs text-zinc-200 hover:bg-zinc-800 transition cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${detectMutation.isPending ? "animate-spin" : ""}`}
-            />
-            {t.settings.detectJava}
-          </button>
-        </div>
-
-        {/* One-click Adoptium installers */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-zinc-400 mr-1">
-            {t.settings.installJava}:
-          </span>
-          {JAVA_VERSIONS.map((major) => (
-            <button
-              key={major}
-              disabled={installingMajor !== null}
-              onClick={() => handleInstallJava(major)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-50 text-xs font-medium transition cursor-pointer"
-            >
-              {installingMajor === major ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Download className="w-3.5 h-3.5" />
-              )}
-              Java {major}
-            </button>
-          ))}
-        </div>
-
-        {/* Detected list */}
-        <div className="space-y-2">
-          {(javaQuery.data ?? []).length === 0 ? (
-            <div className="text-xs text-zinc-500 py-3">
-              Java пока не обнаружена — нажмите «{t.settings.detectJava}» или установите Adoptium выше.
-            </div>
-          ) : (
-            (javaQuery.data ?? []).map((rt) => (
-              <div
-                key={rt.id}
-                className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border border-zinc-800 bg-zinc-950/70"
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        {/* Sub-navigation sidebar (XMCL-style) */}
+        <div className="space-y-1.5">
+          {navTabs.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setSection(item.id)}
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-semibold transition cursor-pointer ${
+                  active
+                    ? "bg-emerald-500/12 border border-emerald-400/35 text-emerald-200 shadow-[inset_0_0_16px_rgba(16,185,129,0.25)]"
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent"
+                }`}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-bold text-emerald-300 font-mono">
-                      Java {rt.majorVersion}
-                    </span>
-                    <span className="text-xs text-zinc-300 font-mono">
-                      {rt.fullVersion}
-                    </span>
-                    <span className="text-[11px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
-                      {rt.arch}
-                    </span>
-                    {rt.vendor && (
-                      <span className="text-[11px] text-zinc-500">
-                        {rt.vendor}
-                      </span>
-                    )}
+                <Icon className="w-4 h-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Content panel */}
+        <div className="lg:col-span-3 space-y-5">
+          {section === "appearance" && (
+            <section className="obsidian-panel rounded-3xl p-6 space-y-5">
+              <h2 className="text-sm font-bold text-white">Тема и акцентный цвет</h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">Тема</label>
+                  <CustomSelect
+                    value={draft.theme}
+                    onChange={(theme) => setDraft({ ...draft, theme })}
+                    options={[
+                      { value: "dark", label: "Тёмная (Obsidian)" },
+                      { value: "light", label: "Светлая" },
+                      { value: "system", label: "Системная" },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Стиль фона
+                  </label>
+                  <CustomSelect
+                    value={draft.backgroundType}
+                    onChange={(backgroundType) => setDraft({ ...draft, backgroundType })}
+                    options={[
+                      { value: "grid", label: "Обсидиановая сетка" },
+                      { value: "solid", label: "Глубокий чёрный" },
+                      { value: "image", label: "Своё изображение" },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-2">
+                  Акцентный цвет
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {ACCENT_PRESETS.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      onClick={() => setDraft({ ...draft, accentColor: a.id })}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium transition cursor-pointer ${
+                        draft.accentColor === a.id
+                          ? "border-white/50 bg-white/10 text-white"
+                          : "border-white/10 bg-black/40 text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      <span className={`w-3 h-3 rounded-full ${a.swatch}`} />
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Background image upload + blur/dim */}
+              <div className="pt-3 border-t border-white/[0.08] space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-zinc-100">
+                      Фоновое изображение
+                    </div>
+                    <div className="text-[11px] text-zinc-500">
+                      {draft.backgroundImagePath ?? "Не выбрано"}
+                    </div>
                   </div>
-                  <div className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
-                    {rt.path}
+                  <input
+                    ref={bgInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleBackgroundFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => bgInputRef.current?.click()}
+                    className="btn-luminous px-4 py-1.5 text-xs"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Выбрать картинку
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-zinc-400">Размытие фона (Blur)</span>
+                      <span className="font-mono text-emerald-300">
+                        {draft.backgroundBlur} px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={32}
+                      value={draft.backgroundBlur}
+                      onChange={(e) =>
+                        setDraft({ ...draft, backgroundBlur: Number(e.target.value) })
+                      }
+                      className="w-full accent-emerald-500"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-zinc-400">Затемнение (Dim)</span>
+                      <span className="font-mono text-emerald-300">
+                        {draft.backgroundDim}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={90}
+                      value={draft.backgroundDim}
+                      onChange={(e) =>
+                        setDraft({ ...draft, backgroundDim: Number(e.target.value) })
+                      }
+                      className="w-full accent-emerald-500"
+                    />
                   </div>
                 </div>
-                <span className="text-[11px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 shrink-0">
-                  {rt.isManaged ? t.settings.managed : t.settings.systemJava}
-                </span>
               </div>
-            ))
+            </section>
+          )}
+
+          {section === "general" && (
+            <section className="obsidian-panel rounded-3xl p-6 space-y-5">
+              <h2 className="text-sm font-bold text-white">Общие настройки</h2>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    {t.settings.language}
+                  </label>
+                  <CustomSelect
+                    value={draft.locale}
+                    onChange={(loc) => setDraft({ ...draft, locale: loc })}
+                    options={[
+                      { value: "ru", label: "Русский" },
+                      { value: "en", label: "English" },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Поведение окна при запуске Minecraft
+                  </label>
+                  <CustomSelect
+                    value={draft.onLaunchBehavior}
+                    onChange={(onLaunchBehavior) =>
+                      setDraft({ ...draft, onLaunchBehavior })
+                    }
+                    options={[
+                      { value: "keep", label: "Оставлять открытым" },
+                      { value: "minimize", label: "Сворачивать" },
+                      { value: "hide", label: "Скрывать до выхода из игры" },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-3 pt-2 border-t border-white/[0.08]">
+                <Switch
+                  checked={draft.autoCheckUpdates}
+                  onChange={(autoCheckUpdates) =>
+                    setDraft({ ...draft, autoCheckUpdates })
+                  }
+                  label="Автоматически проверять обновления"
+                  description="Проверяет GitHub Releases при запуске и каждые 20 минут"
+                />
+                <Switch
+                  checked={draft.discordRpcEnabled}
+                  onChange={(discordRpcEnabled) =>
+                    setDraft({ ...draft, discordRpcEnabled })
+                  }
+                  label="Discord Rich Presence"
+                  description="Отображать текущую сборку и время в игре в профиле Discord"
+                />
+              </div>
+            </section>
+          )}
+
+          {section === "java" && (
+            <section className="obsidian-panel rounded-3xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-bold text-white">Java и JVM по умолчанию</h2>
+                <button
+                  type="button"
+                  onClick={() => detectMutation.mutate()}
+                  disabled={detectMutation.isPending}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${detectMutation.isPending ? "animate-spin" : ""}`}
+                  />
+                  {t.settings.detectJava}
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-zinc-400 mr-1">
+                  {t.settings.installJava}:
+                </span>
+                {JAVA_VERSIONS.map((major) => (
+                  <button
+                    key={major}
+                    type="button"
+                    disabled={installingMajor !== null}
+                    onClick={() => handleInstallJava(major)}
+                    className="glow-pill glow-pill-emerald cursor-pointer hover:brightness-110"
+                  >
+                    {installingMajor === major ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <Download className="w-3 h-3" />
+                    )}
+                    Java {major}
+                  </button>
+                ))}
+              </div>
+
+              <div className="space-y-2">
+                {(javaQuery.data ?? []).map((rt) => (
+                  <div
+                    key={rt.id}
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl border border-white/[0.07] bg-black/40"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-emerald-300 font-mono">
+                          Java {rt.majorVersion}
+                        </span>
+                        <span className="text-xs text-zinc-300 font-mono">
+                          {rt.fullVersion}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-400">
+                          {rt.arch}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
+                        {rt.path}
+                      </div>
+                    </div>
+                    <span className="glow-pill glow-pill-zinc !text-[10px]">
+                      {rt.isManaged ? "Supex" : "Система"}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-4 border-t border-white/[0.08] space-y-4">
+                <div>
+                  <div className="flex justify-between text-xs mb-1.5">
+                    <span className="text-zinc-400">{t.settings.defaultRam}</span>
+                    <span className="font-mono text-emerald-300">
+                      {draft.defaultMaxMemoryMb} MB
+                      {sysInfoQuery.data && (
+                        <span className="text-zinc-500">
+                          {" "}
+                          / {sysInfoQuery.data.totalMemoryMb} MB RAM
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1024}
+                    max={maxSystemRam}
+                    step={512}
+                    value={draft.defaultMaxMemoryMb}
+                    onChange={(e) =>
+                      setDraft({ ...draft, defaultMaxMemoryMb: Number(e.target.value) })
+                    }
+                    className="w-full accent-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Пресет GC-флагов по умолчанию
+                  </label>
+                  <CustomSelect
+                    value={draft.defaultJvmPreset}
+                    onChange={(defaultJvmPreset) =>
+                      setDraft({ ...draft, defaultJvmPreset })
+                    }
+                    options={[
+                      { value: "default", label: "По умолчанию" },
+                      { value: "aikar", label: "Aikar's Flags (G1GC для модов)" },
+                      { value: "zgc", label: "Generational ZGC (Java 21+)" },
+                      { value: "shenandoah", label: "Shenandoah GC" },
+                      { value: "g1gc", label: "Оптимизированный G1GC" },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+
+          {section === "network" && (
+            <section className="obsidian-panel rounded-3xl p-6 space-y-5">
+              <h2 className="text-sm font-bold text-white">Сеть, зеркала и API</h2>
+
+              <div>
+                <div className="flex justify-between text-xs mb-1.5">
+                  <span className="text-zinc-400">{t.settings.maxDownloads}</span>
+                  <span className="font-mono text-emerald-300">
+                    {draft.maxConcurrentDownloads} потоков
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={24}
+                  value={draft.maxConcurrentDownloads}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      maxConcurrentDownloads: Number(e.target.value),
+                    })
+                  }
+                  className="w-full accent-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Зеркало загрузок
+                  </label>
+                  <CustomSelect
+                    value={draft.downloadMirror}
+                    onChange={(downloadMirror) =>
+                      setDraft({ ...draft, downloadMirror })
+                    }
+                    options={[
+                      { value: "official", label: "Официальные серверы Mojang" },
+                      { value: "bmclapi", label: "BMCLAPI Mirror" },
+                      { value: "custom", label: "Своё зеркало" },
+                    ]}
+                    className="w-full"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-zinc-400 mb-1.5">
+                    Прокси (HTTP / SOCKS5)
+                  </label>
+                  <input
+                    value={draft.proxyUrl ?? ""}
+                    onChange={(e) =>
+                      setDraft({ ...draft, proxyUrl: e.target.value || null })
+                    }
+                    placeholder="http://127.0.0.1:7890"
+                    className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-white"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-zinc-400 mb-1.5">
+                  CurseForge API Key
+                </label>
+                <input
+                  type="password"
+                  value={draft.curseforgeApiKey ?? ""}
+                  onChange={(e) =>
+                    setDraft({ ...draft, curseforgeApiKey: e.target.value || null })
+                  }
+                  placeholder="$2a$10$..."
+                  className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-white"
+                />
+              </div>
+            </section>
+          )}
+
+          {section === "storage" && (
+            <section className="obsidian-panel rounded-3xl p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-bold text-white">Хранилище и CAS</h2>
+                {sysInfoQuery.data && (
+                  <button
+                    type="button"
+                    onClick={() => api.openPathInExplorer(sysInfoQuery.data.dataRoot)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/10 text-xs text-zinc-200 hover:bg-white/[0.08] cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Открыть папку данных
+                  </button>
+                )}
+              </div>
+
+              {sysInfoQuery.data && (
+                <div className="text-xs font-mono text-zinc-400 break-all bg-black/40 border border-white/[0.07] rounded-xl px-3.5 py-2.5">
+                  {sysInfoQuery.data.dataRoot}
+                </div>
+              )}
+
+              {storageQuery.data && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  {[
+                    { label: "Инстансы", val: storageQuery.data.instancesBytes },
+                    { label: "Ресурсы (CAS)", val: storageQuery.data.resourcesBytes },
+                    { label: "Ассеты", val: storageQuery.data.assetsBytes },
+                    { label: "Библиотеки", val: storageQuery.data.librariesBytes },
+                    { label: "Java", val: storageQuery.data.javaBytes },
+                    { label: "Всего", val: storageQuery.data.totalBytes },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-2xl bg-black/40 border border-white/[0.07] p-3"
+                    >
+                      <div className="text-[11px] text-zinc-500">{item.label}</div>
+                      <div className="text-sm font-mono font-bold text-white mt-0.5">
+                        {formatSize(item.val)}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">
+                <CustomSelect
+                  value={draft.storageLinkMode}
+                  onChange={(storageLinkMode) =>
+                    setDraft({ ...draft, storageLinkMode })
+                  }
+                  options={[
+                    { value: "hardlink", label: "Жёсткие ссылки (Hardlink — экономит диск)" },
+                    { value: "symlink", label: "Символические ссылки (Symlink)" },
+                    { value: "copy", label: "Копирование файлов" },
+                  ]}
+                  className="min-w-[260px]"
+                />
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      const rep = await api.runStorageGc();
+                      queryClient.invalidateQueries({ queryKey: ["storage-breakdown"] });
+                      pushToast({
+                        type: "success",
+                        title: `Очищено файлов: ${rep.removedFiles}`,
+                        description: `Освобождено ${formatSize(rep.freedBytes)}`,
+                      });
+                    } catch (e) {
+                      pushToast({
+                        type: "error",
+                        title: "Ошибка GC",
+                        description: formatError(e),
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/15 bg-white/[0.05] text-xs font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Очистить хранилище (GC)
+                </button>
+              </div>
+            </section>
+          )}
+
+          {section === "about" && sysInfoQuery.data && (
+            <section className="glow-card glow-card-emerald p-6 space-y-4">
+              <div className="relative z-10 flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-bold text-white">
+                    Supex Launcher v{sysInfoQuery.data.appVersion}
+                  </h2>
+                  <p className="text-xs text-zinc-400 font-mono mt-1">
+                    {sysInfoQuery.data.os} ({sysInfoQuery.data.arch}) • RAM:{" "}
+                    {sysInfoQuery.data.totalMemoryMb} MB
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      api.openExternalUrl("https://github.com/tamrazcode/supexlauncher")
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs text-zinc-200 hover:text-white cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    GitHub
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const info = await api.checkForUpdates();
+                        queryClient.setQueryData(["app-update"], info);
+                        if (info.hasUpdate) {
+                          pushToast({
+                            type: "info",
+                            title: `Доступно обновление Supex v${info.latestVersion}`,
+                          });
+                        } else {
+                          pushToast({
+                            type: "success",
+                            title: `У вас актуальная версия v${info.currentVersion}`,
+                          });
+                        }
+                      } catch (e) {
+                        pushToast({
+                          type: "error",
+                          title: "Ошибка проверки обновлений",
+                          description: formatError(e),
+                        });
+                      }
+                    }}
+                    className="btn-luminous px-4 py-2 text-xs"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Проверить обновления
+                  </button>
+                </div>
+              </div>
+            </section>
           )}
         </div>
-      </section>
-
-      {/* System & Storage */}
-      {sysInfoQuery.data && (
-        <section className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-3">
-          <h2 className="text-sm font-semibold text-zinc-100">
-            {t.settings.system}
-          </h2>
-          <div className="flex items-center justify-between gap-3 text-xs">
-            <div className="min-w-0">
-              <div className="text-zinc-400 mb-0.5">{t.settings.dataRoot}</div>
-              <div className="font-mono text-zinc-200 break-all">
-                {sysInfoQuery.data.dataRoot}
-              </div>
-            </div>
-            <button
-              onClick={() => api.openPathInExplorer(sysInfoQuery.data.dataRoot)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-300 hover:bg-zinc-800 shrink-0 cursor-pointer"
-            >
-              <FolderOpen className="w-3.5 h-3.5" />
-              {t.instances.openFolder}
-            </button>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-800/70">
-            <div className="text-[11px] text-zinc-500 font-mono">
-              Supex v{sysInfoQuery.data.appVersion} • {sysInfoQuery.data.os} (
-              {sysInfoQuery.data.arch}) • RAM: {sysInfoQuery.data.totalMemoryMb} MB
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={async () => {
-                  try {
-                    const rep = await api.runStorageGc();
-                    showToast(
-                      "success",
-                      `Очищено файлов: ${rep.removedFiles} (${(rep.freedBytes / (1024 * 1024)).toFixed(1)} МБ)`
-                    );
-                  } catch (e) {
-                    showToast("error", formatError(e));
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-              >
-                Очистить хранилище (GC)
-              </button>
-              <button
-                onClick={async () => {
-                  try {
-                    const info = await api.checkForUpdates();
-                    queryClient.setQueryData(["app-update"], info);
-                    if (info.hasUpdate) {
-                      showToast("info", `Доступно обновление Supex v${info.latestVersion}`);
-                    } else {
-                      showToast("success", `У вас актуальная версия Supex v${info.currentVersion}`);
-                    }
-                  } catch (e) {
-                    showToast("error", formatError(e));
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" />
-                {locale === "ru" ? "Проверить обновления" : "Check for updates"}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+      </div>
     </div>
   );
 }

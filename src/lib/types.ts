@@ -8,6 +8,48 @@ export interface AppSettings {
   theme: "dark" | "light" | "system" | string;
   locale: "ru" | "en" | string;
   onLaunchBehavior: "keep" | "minimize" | "hide" | string;
+
+  // Appearance
+  accentColor: string;
+  backgroundType: "grid" | "solid" | "gradient" | "image" | string;
+  backgroundImagePath: string | null;
+  backgroundBlur: number;
+  backgroundDim: number;
+  glassOpacity: number;
+  sidebarCollapsed: boolean;
+
+  // Launch & JVM defaults
+  defaultJvmPreset: string;
+  defaultWindowWidth: number | null;
+  defaultWindowHeight: number | null;
+  defaultFullscreen: boolean;
+  defaultEnvVars: Record<string, string>;
+  defaultPreLaunchCommand: string | null;
+  defaultPostExitCommand: string | null;
+  defaultWrapperCommand: string | null;
+
+  // Network & Marketplace
+  downloadSpeedLimitKbps: number | null;
+  downloadMirror: "official" | "bmclapi" | "custom" | string;
+  customMirrorUrl: string | null;
+  proxyUrl: string | null;
+  curseforgeApiKey: string | null;
+
+  // Storage & Integrations
+  storageLinkMode: "hardlink" | "symlink" | "copy" | string;
+  autoCheckUpdates: boolean;
+  updateChannel: "stable" | "beta" | string;
+  discordRpcEnabled: boolean;
+}
+
+export interface StorageBreakdown {
+  instancesBytes: number;
+  resourcesBytes: number;
+  assetsBytes: number;
+  librariesBytes: number;
+  javaBytes: number;
+  cacheBytes: number;
+  totalBytes: number;
 }
 
 export interface SystemInfo {
@@ -75,6 +117,7 @@ export interface Instance {
   groupName: string | null;
   description: string | null;
   iconPath: string | null;
+  iconDataUrl: string | null;
   mcVersion: string;
   loaderType: string;
   loaderVersion: string | null;
@@ -90,6 +133,17 @@ export interface Instance {
   createdAt: number;
   lastPlayedAt: number | null;
   dirPath: string;
+  tags: string[];
+  jvmPreset: string | null;
+  gameArgs: string[];
+  envVars: Record<string, string>;
+  preLaunchCommand: string | null;
+  postExitCommand: string | null;
+  wrapperCommand: string | null;
+  quickPlayType: string | null;
+  quickPlayTarget: string | null;
+  useGlobalMemory: boolean;
+  useGlobalJvmArgs: boolean;
 }
 
 export interface CreateInstanceRequest {
@@ -99,6 +153,8 @@ export interface CreateInstanceRequest {
   loaderVersion?: string | null;
   groupName?: string | null;
   description?: string | null;
+  iconPath?: string | null;
+  iconDataUrl?: string | null;
   javaPath?: string | null;
   minMemoryMb?: number | null;
   maxMemoryMb?: number | null;
@@ -113,7 +169,11 @@ export interface UpdateInstanceRequest {
   name?: string;
   groupName?: string;
   description?: string;
+  iconPath?: string;
+  clearIcon?: boolean;
   mcVersion?: string;
+  loaderType?: string;
+  loaderVersion?: string;
   javaPath?: string;
   clearJavaPath?: boolean;
   minMemoryMb?: number;
@@ -123,6 +183,17 @@ export interface UpdateInstanceRequest {
   windowHeight?: number;
   fullscreen?: boolean;
   accountId?: string;
+  tags?: string[];
+  jvmPreset?: string;
+  gameArgs?: string[];
+  envVars?: Record<string, string>;
+  preLaunchCommand?: string;
+  postExitCommand?: string;
+  wrapperCommand?: string;
+  quickPlayType?: string;
+  quickPlayTarget?: string;
+  useGlobalMemory?: boolean;
+  useGlobalJvmArgs?: boolean;
 }
 
 export interface TaskProgressEvent {
@@ -168,6 +239,7 @@ export interface UpdateInfo {
   assetName: string | null;
   assetSize: number | null;
   publishedAt: string | null;
+  isDirectBinary: boolean;
 }
 
 export interface DeviceCodeInfo {
@@ -259,17 +331,60 @@ export interface MarketplaceSearchResponse {
   totalHits: number;
 }
 
+export interface MarketplaceGalleryImage {
+  url: string;
+  title: string | null;
+  description: string | null;
+  featured: boolean;
+}
+
+export interface MarketplaceProjectDetails {
+  id: string;
+  slug: string;
+  source: string;
+  projectType: string;
+  title: string;
+  description: string;
+  body: string;
+  bodyFormat: "markdown" | "html" | string;
+  iconUrl: string | null;
+  downloads: number;
+  followers: number;
+  updated: string | null;
+  license: string | null;
+  categories: string[];
+  gameVersions: string[];
+  loaders: string[];
+  clientSide: string | null;
+  serverSide: string | null;
+  websiteUrl: string;
+  sourceUrl: string | null;
+  wikiUrl: string | null;
+  discordUrl: string | null;
+  issuesUrl: string | null;
+  gallery: MarketplaceGalleryImage[];
+}
+
 export interface MarketplaceVersion {
   id: string;
   projectId: string;
   name: string;
   versionNumber: string;
+  versionType: string;
+  changelog: string | null;
+  datePublished: string | null;
+  downloads: number;
   gameVersions: string[];
   loaders: string[];
   downloadUrl: string;
   fileName: string;
   sha1: string | null;
   size: number | null;
+  dependencies?: {
+    projectId: string | null;
+    versionId: string | null;
+    dependencyType: string;
+  }[];
 }
 
 export interface ModUpdateReport {

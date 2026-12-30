@@ -3,6 +3,7 @@ use std::process::Command;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use tauri::AppHandle;
 
 use crate::config::LauncherPaths;
 use crate::downloader::{DownloadItem, Downloader, ProgressCallback};
@@ -23,6 +24,7 @@ pub struct UpdateInfo {
     pub asset_name: Option<String>,
     pub asset_size: Option<u64>,
     pub published_at: Option<String>,
+    pub is_direct_binary: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -72,26 +74,42 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     false
 }
 
-fn select_platform_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
+/// Selects the best update asset: prefers direct `supex.exe` for zero-click silent self-replace,
+/// falling back to `Supex-Setup.exe` if only installer is present.
+fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, bool)> {
     if cfg!(windows) {
-        // Prefer NSIS setup .exe, then .msi
+        if let Some(direct) = assets.iter().find(|a| {
+            let n = a.name.to_lowercase();
+            n == "supex.exe" || (n.ends_with(".exe") && !n.contains("setup"))
+        }) {
+            return Some((direct, true));
+        }
+        if let Some(setup) = assets
+            .iter()
+            .find(|a| a.name.to_lowercase().ends_with(".exe"))
+        {
+            return Some((setup, false));
+        }
         assets
             .iter()
-            .find(|a| {
-                let n = a.name.to_lowercase();
-                n.ends_with("-setup.exe") || (n.ends_with(".exe") && n.contains("setup"))
-            })
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".exe")))
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".msi")))
+            .find(|a| a.name.to_lowercase().ends_with(".msi"))
+            .map(|a| (a, false))
     } else if cfg!(target_os = "macos") {
         assets
             .iter()
             .find(|a| a.name.to_lowercase().ends_with(".dmg"))
+            .map(|a| (a, false))
     } else {
         assets
             .iter()
             .find(|a| a.name.to_lowercase().ends_with(".appimage"))
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".deb")))
+            .map(|a| (a, true))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_lowercase().ends_with(".deb"))
+                    .map(|a| (a, false))
+            })
     }
 }
 
@@ -108,7 +126,6 @@ pub async fn check_for_updates(client: &Client) -> AppResult<UpdateInfo> {
         .send()
         .await?;
 
-    // If no releases have been published yet (404), return no-update gracefully
     if resp.status().as_u16() == 404 {
         return Ok(UpdateInfo {
             current_version: current_version.clone(),
@@ -121,6 +138,7 @@ pub async fn check_for_updates(client: &Client) -> AppResult<UpdateInfo> {
             asset_name: None,
             asset_size: None,
             published_at: None,
+            is_direct_binary: false,
         });
     }
 
@@ -131,7 +149,7 @@ pub async fn check_for_updates(client: &Client) -> AppResult<UpdateInfo> {
         .trim_start_matches(['v', 'V'])
         .to_string();
     let has_update = is_newer_version(&current_version, &latest_clean);
-    let asset = select_platform_asset(&release.assets);
+    let selected = select_platform_asset(&release.assets);
 
     Ok(UpdateInfo {
         current_version,
@@ -140,14 +158,19 @@ pub async fn check_for_updates(client: &Client) -> AppResult<UpdateInfo> {
         release_name: release.name.unwrap_or_else(|| release.tag_name.clone()),
         body: release.body.unwrap_or_default(),
         html_url: release.html_url,
-        download_url: asset.map(|a| a.browser_download_url.clone()),
-        asset_name: asset.map(|a| a.name.clone()),
-        asset_size: asset.map(|a| a.size),
+        download_url: selected.map(|(a, _)| a.browser_download_url.clone()),
+        asset_name: selected.map(|(a, _)| a.name.clone()),
+        asset_size: selected.map(|(a, _)| a.size),
         published_at: release.published_at,
+        is_direct_binary: selected.map(|(_, d)| d).unwrap_or(false),
     })
 }
 
+/// Downloads the update and applies it automatically without manual installer clicks:
+/// - For direct `supex.exe`: spawns a hidden helper script that waits for exit, replaces the binary, and relaunches Supex.
+/// - For installer fallback: launches the installer directly.
 pub async fn download_and_install_update(
+    app: &AppHandle,
     downloader: &Downloader,
     paths: &LauncherPaths,
     info: UpdateInfo,
@@ -155,12 +178,15 @@ pub async fn download_and_install_update(
 ) -> AppResult<PathBuf> {
     let download_url = info.download_url.ok_or_else(|| {
         AppError::NotFound(
-            "No installer binary found for this OS in the latest GitHub Release".into(),
+            "No update binary found for this OS in the latest GitHub Release".into(),
         )
     })?;
-    let file_name = info
-        .asset_name
-        .unwrap_or_else(|| format!("Supex-{}-setup.exe", info.latest_version));
+    let file_name = if info.is_direct_binary {
+        format!("supex-update-{}.exe", info.latest_version)
+    } else {
+        info.asset_name
+            .unwrap_or_else(|| format!("Supex-{}-setup.exe", info.latest_version))
+    };
     let dest = paths.temp_dir().join(&file_name);
 
     downloader
@@ -179,17 +205,45 @@ pub async fn download_and_install_update(
         )
         .await?;
 
-    // Launch the downloaded installer
     #[cfg(windows)]
     {
+        if info.is_direct_binary {
+            if let Ok(current_exe) = std::env::current_exe() {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                let pid = std::process::id();
+                let src = dest.to_string_lossy().replace('\'', "''");
+                let dst = current_exe.to_string_lossy().replace('\'', "''");
+                let ps_script = format!(
+                    "$p = {pid}; \
+                     for ($i = 0; $i -lt 60; $i++) {{ \
+                       if (-not (Get-Process -Id $p -ErrorAction SilentlyContinue)) {{ break }}; \
+                       Start-Sleep -Milliseconds 250 \
+                     }}; \
+                     Start-Sleep -Milliseconds 300; \
+                     Move-Item -Force -Path '{src}' -Destination '{dst}'; \
+                     Start-Process -FilePath '{dst}'",
+                );
+                Command::new("powershell")
+                    .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_script])
+                    .creation_flags(CREATE_NO_WINDOW)
+                    .spawn()?;
+                app.exit(0);
+                return Ok(dest);
+            }
+        }
         Command::new(&dest).spawn()?;
     }
+
     #[cfg(target_os = "macos")]
     {
+        let _ = app;
         Command::new("open").arg(&dest).spawn()?;
     }
+
     #[cfg(target_os = "linux")]
     {
+        let _ = app;
         use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = std::fs::metadata(&dest) {
             let mut perms = meta.permissions();

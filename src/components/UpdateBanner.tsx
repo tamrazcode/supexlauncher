@@ -6,14 +6,27 @@ import { useAppStore } from "../stores/appStore";
 
 export function UpdateBanner() {
   const locale = useAppStore((s) => s.locale);
-  const showToast = useAppStore((s) => s.showToast);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const removeToast = useAppStore((s) => s.removeToast);
   const [dismissed, setDismissed] = useState(false);
   const [installing, setInstalling] = useState(false);
 
+  const settingsQuery = useQuery({
+    queryKey: ["app-settings"],
+    queryFn: () => api.getAppSettings(),
+    staleTime: 60 * 1000,
+  });
+
+  const autoCheckEnabled = settingsQuery.data?.autoCheckUpdates ?? true;
+
+  // Periodic background check every 20 minutes + on window focus
   const updateQuery = useQuery({
     queryKey: ["app-update"],
     queryFn: () => api.checkForUpdates(),
-    staleTime: 30 * 60 * 1000,
+    enabled: autoCheckEnabled,
+    staleTime: 15 * 60 * 1000,
+    refetchInterval: 20 * 60 * 1000,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 
@@ -22,20 +35,38 @@ export function UpdateBanner() {
 
   const handleInstall = async () => {
     if (!info.downloadUrl) {
-      window.open(info.htmlUrl, "_blank");
+      api.openExternalUrl(info.htmlUrl);
       return;
     }
     setInstalling(true);
+    const toastId = pushToast({
+      type: "progress",
+      title:
+        locale === "ru"
+          ? `Скачивание обновления Supex v${info.latestVersion}...`
+          : `Downloading Supex v${info.latestVersion}...`,
+      description:
+        locale === "ru"
+          ? "После загрузки лаунчер обновится и перезапустится автоматически"
+          : "Launcher will update and restart automatically once downloaded",
+    });
     try {
       await api.installUpdate(info);
-      showToast(
-        "success",
-        locale === "ru"
-          ? `Установщик Supex v${info.latestVersion} запущен`
-          : `Supex v${info.latestVersion} installer launched`
-      );
+      removeToast(toastId);
+      pushToast({
+        type: "success",
+        title:
+          locale === "ru"
+            ? `Supex v${info.latestVersion} загружен — перезапуск...`
+            : `Supex v${info.latestVersion} downloaded — restarting...`,
+      });
     } catch (e) {
-      showToast("error", formatError(e));
+      removeToast(toastId);
+      pushToast({
+        type: "error",
+        title: "Ошибка автообновления",
+        description: formatError(e),
+      });
     } finally {
       setInstalling(false);
     }
@@ -67,16 +98,16 @@ export function UpdateBanner() {
       </div>
 
       <div className="relative z-10 flex items-center gap-2">
-        <a
-          href={info.htmlUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/15 bg-black/40 text-zinc-200 hover:text-white text-xs transition"
+        <button
+          type="button"
+          onClick={() => api.openExternalUrl(info.htmlUrl)}
+          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/15 bg-black/40 text-zinc-200 hover:text-white text-xs transition cursor-pointer"
         >
           <ExternalLink className="w-3.5 h-3.5" />
           GitHub
-        </a>
+        </button>
         <button
+          type="button"
           onClick={handleInstall}
           disabled={installing}
           className="btn-luminous px-4 py-1.5 text-xs"
@@ -86,12 +117,19 @@ export function UpdateBanner() {
           ) : (
             <Download className="w-3.5 h-3.5" />
           )}
-          {locale === "ru" ? "Обновить" : "Update now"}
+          {installing
+            ? locale === "ru"
+              ? "Обновление..."
+              : "Updating..."
+            : locale === "ru"
+              ? "Обновить"
+              : "Update now"}
         </button>
         <button
+          type="button"
           onClick={() => setDismissed(true)}
           className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
-          title="Dismiss"
+          title="Скрыть"
         >
           <X className="w-3.5 h-3.5" />
         </button>

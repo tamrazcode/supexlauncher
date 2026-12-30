@@ -1,26 +1,32 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Boxes,
   Download,
   ExternalLink,
   Loader2,
   Package,
   Search,
-  Sparkles,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
+import { CustomSelect } from "../components/ui/CustomSelect";
 import type { ResourceKind } from "../lib/types";
 
 const PROJECT_TABS = [
   { id: "mod", label: "Моды", kind: "mod" as ResourceKind },
   { id: "modpack", label: "Модпаки", kind: "mod" as ResourceKind },
-  { id: "resourcepack", label: "Ресурспаки", kind: "resourcepack" as ResourceKind },
   { id: "shader", label: "Шейдеры", kind: "shaderpack" as ResourceKind },
+  { id: "resourcepack", label: "Ресурспаки", kind: "resourcepack" as ResourceKind },
+  { id: "datapack", label: "Датапаки", kind: "datapack" as ResourceKind },
+  { id: "world", label: "Карты", kind: "datapack" as ResourceKind },
 ];
 
 export function MarketplacePage() {
-  const showToast = useAppStore((s) => s.showToast);
+  const pushToast = useAppStore((s) => s.pushToast);
+  const removeToast = useAppStore((s) => s.removeToast);
+  const openInstance = useAppStore((s) => s.openInstance);
+  const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
   const queryClient = useQueryClient();
 
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
@@ -29,10 +35,14 @@ export function MarketplacePage() {
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [sort, setSort] = useState("relevance");
   const [targetInstanceId, setTargetInstanceId] = useState<string>("");
-  const [cfApiKey, setCfApiKey] = useState<string>(
-    () => localStorage.getItem("supex_cf_key") ?? ""
-  );
   const [installingId, setInstallingId] = useState<string | null>(null);
+
+  const settingsQuery = useQuery({
+    queryKey: ["app-settings"],
+    queryFn: () => api.getAppSettings(),
+  });
+
+  const cfApiKey = settingsQuery.data?.curseforgeApiKey ?? "";
 
   const instancesQuery = useQuery({
     queryKey: ["instances"],
@@ -58,8 +68,12 @@ export function MarketplacePage() {
       api.marketplaceSearch({
         source,
         query: submittedQuery,
-        projectType,
-        mcVersion: projectType === "modpack" ? null : targetInstance?.mcVersion ?? null,
+        projectType:
+          source === "modrinth" && projectType === "world"
+            ? "datapack"
+            : projectType,
+        mcVersion:
+          projectType === "modpack" ? null : targetInstance?.mcVersion ?? null,
         loader: projectType === "mod" ? targetInstance?.loaderType ?? null : null,
         sort,
         limit: 24,
@@ -68,18 +82,73 @@ export function MarketplacePage() {
     enabled: source === "modrinth" || Boolean(cfApiKey.trim()),
   });
 
-  const handleInstall = async (projectId: string, title: string) => {
+  const handleInstallModpack = async (
+    e: React.MouseEvent,
+    projectId: string,
+    title: string,
+    iconUrl: string | null
+  ) => {
+    e.stopPropagation();
+    setInstallingId(projectId);
+    const toastId = pushToast({
+      type: "progress",
+      title: `Начата установка модпака «${title}»`,
+      description: "Скачивание сборки и файлов модов...",
+    });
+    try {
+      const created = await api.marketplaceInstallModpack({
+        source,
+        projectId,
+        iconUrl,
+      });
+      removeToast(toastId);
+      await queryClient.invalidateQueries({ queryKey: ["instances"] });
+      pushToast({
+        type: "success",
+        title: `Модпак «${created.name}» установлен`,
+        description: `Minecraft ${created.mcVersion} (${created.loaderType})`,
+        action: {
+          label: "Открыть инстанс",
+          onClick: () => openInstance(created.id),
+        },
+      });
+    } catch (err) {
+      removeToast(toastId);
+      pushToast({
+        type: "error",
+        title: `Ошибка установки «${title}»`,
+        description: formatError(err),
+      });
+    } finally {
+      setInstallingId(null);
+    }
+  };
+
+  const handleInstallResource = async (
+    e: React.MouseEvent,
+    projectId: string,
+    title: string
+  ) => {
+    e.stopPropagation();
     if (!targetInstance) {
-      showToast("error", "Сначала создайте инстанс, в который нужно установить контент");
+      pushToast({
+        type: "warning",
+        title: "Нет целевого инстанса",
+        description: "Сначала создайте инстанс в разделе «Инстансы».",
+      });
       return;
     }
     if (source !== "modrinth") {
-      showToast("info", "Откройте страницу проекта на CurseForge для скачивания");
+      openMarketplaceProject({ source, projectId, projectType });
       return;
     }
-    const kind =
-      PROJECT_TABS.find((t) => t.id === projectType)?.kind ?? "mod";
+    const kind = PROJECT_TABS.find((t) => t.id === projectType)?.kind ?? "mod";
     setInstallingId(projectId);
+    const toastId = pushToast({
+      type: "progress",
+      title: `Установка «${title}»...`,
+      description: `Инстанс: ${targetInstance.name}`,
+    });
     try {
       const files = await api.marketplaceInstallProject(
         targetInstance.id,
@@ -87,64 +156,82 @@ export function MarketplacePage() {
         null,
         kind
       );
+      removeToast(toastId);
       await queryClient.invalidateQueries({
         queryKey: ["instance-resources", targetInstance.id],
       });
-      showToast(
-        "success",
-        `Установлено «${title}» (${files.length} файл(ов) с зависимостями)`
-      );
-    } catch (e) {
-      showToast("error", formatError(e));
+      pushToast({
+        type: "success",
+        title: `«${title}» установлен`,
+        description: `Добавлено файлов (с зависимостями): ${files.length}`,
+        action: {
+          label: "Открыть инстанс",
+          onClick: () => openInstance(targetInstance.id, "mods"),
+        },
+      });
+    } catch (err) {
+      removeToast(toastId);
+      pushToast({
+        type: "error",
+        title: `Не удалось установить «${title}»`,
+        description: formatError(err),
+      });
     } finally {
       setInstallingId(null);
     }
   };
 
+  const instanceOptions = (instancesQuery.data ?? []).map((inst) => ({
+    value: inst.id,
+    label: inst.name,
+    sublabel: `${inst.mcVersion} • ${inst.loaderType}`,
+    icon: inst.iconDataUrl ? (
+      <img src={inst.iconDataUrl} alt="" className="w-4 h-4 rounded object-cover" />
+    ) : (
+      <Boxes className="w-3.5 h-3.5 text-emerald-400" />
+    ),
+  }));
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-zinc-100">
+          <h1 className="text-2xl font-bold tracking-tight text-white">
             Маркетплейс
           </h1>
           <p className="text-sm text-zinc-400">
-            Поиск и установка модов, модпаков, ресурспаков и шейдеров (Modrinth + CurseForge) с автоустановкой зависимостей
+            Моды, модпаки в 1 клик, шейдеры, ресурспаки, датапаки и карты (Modrinth + CurseForge)
           </p>
         </div>
 
-        {/* Target instance selector */}
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-zinc-400">Инстанс:</span>
-          <select
-            value={targetInstance?.id ?? ""}
-            onChange={(e) => setTargetInstanceId(e.target.value)}
-            className="px-3 py-2 text-xs rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100"
-          >
-            {(instancesQuery.data ?? []).length === 0 ? (
-              <option value="">Нет инстансов</option>
-            ) : (
-              (instancesQuery.data ?? []).map((inst) => (
-                <option key={inst.id} value={inst.id}>
-                  {inst.name} ({inst.mcVersion} / {inst.loaderType})
-                </option>
-              ))
-            )}
-          </select>
-        </div>
+        {/* Target instance CustomSelect */}
+        {projectType !== "modpack" && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-zinc-400">Инстанс:</span>
+            <CustomSelect
+              value={targetInstance?.id ?? ""}
+              onChange={setTargetInstanceId}
+              options={instanceOptions}
+              placeholder="Нет инстансов"
+              searchable
+              className="min-w-[220px]"
+            />
+          </div>
+        )}
       </div>
 
-      {/* Source + Project Type tabs */}
+      {/* Category & Source tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {PROJECT_TABS.map((tab) => (
             <button
               key={tab.id}
+              type="button"
               onClick={() => setProjectType(tab.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+              className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition cursor-pointer ${
                 projectType === tab.id
-                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                  ? "glow-pill-emerald"
+                  : "border-white/[0.08] bg-[#0b0c10] text-zinc-400 hover:text-zinc-200"
               }`}
             >
               {tab.label}
@@ -152,12 +239,13 @@ export function MarketplacePage() {
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-zinc-900 p-1">
+        <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#0b0c10] p-1">
           {(["modrinth", "curseforge"] as const).map((src) => (
             <button
               key={src}
+              type="button"
               onClick={() => setSource(src)}
-              className={`px-3 py-1 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${
+              className={`px-3.5 py-1 rounded-full text-xs font-semibold capitalize transition cursor-pointer ${
                 source === src
                   ? "bg-emerald-500 text-zinc-950"
                   : "text-zinc-400 hover:text-zinc-200"
@@ -169,54 +257,42 @@ export function MarketplacePage() {
         </div>
       </div>
 
-      {/* Search bar */}
+      {/* Search & Sort */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           setSubmittedQuery(query);
         }}
-        className="flex flex-wrap items-center gap-2"
+        className="flex flex-wrap items-center gap-2.5"
       >
         <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск (Sodium, Iris, JEI, Create, BSL Shaders...)"
-            className="w-full pl-9 pr-3 py-2 text-sm rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500"
+            placeholder="Поиск (Sodium, Iris, Create, Fabulously Optimized, BSL...)"
+            className="w-full pl-10 pr-4 py-2.5 text-sm rounded-full bg-[#0b0c10] border border-white/[0.09] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/60"
           />
         </div>
-        <select
+        <CustomSelect
           value={sort}
-          onChange={(e) => setSort(e.target.value)}
-          className="px-3 py-2 text-xs rounded-xl bg-zinc-900 border border-zinc-800 text-zinc-200"
-        >
-          <option value="relevance">По релевантности</option>
-          <option value="downloads">По скачиваниям</option>
-          <option value="updated">По обновлению</option>
-          <option value="newest">Сначала новые</option>
-        </select>
-        <button
-          type="submit"
-          className="px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 hover:bg-emerald-400 text-xs font-semibold cursor-pointer"
-        >
+          onChange={setSort}
+          options={[
+            { value: "relevance", label: "По релевантности" },
+            { value: "downloads", label: "По скачиваниям" },
+            { value: "updated", label: "По обновлению" },
+            { value: "newest", label: "Сначала новые" },
+          ]}
+          className="min-w-[175px]"
+        />
+        <button type="submit" className="btn-luminous px-5 py-2.5 text-xs">
           Найти
         </button>
       </form>
 
-      {source === "curseforge" && (
-        <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 flex flex-wrap items-center gap-3">
-          <span className="text-xs text-amber-200">CurseForge API Key:</span>
-          <input
-            type="password"
-            value={cfApiKey}
-            onChange={(e) => {
-              setCfApiKey(e.target.value);
-              localStorage.setItem("supex_cf_key", e.target.value);
-            }}
-            placeholder="$2a$10$..."
-            className="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-mono rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
-          />
+      {source === "curseforge" && !cfApiKey.trim() && (
+        <div className="obsidian-panel rounded-2xl p-4 border-amber-500/30 text-xs text-amber-200">
+          Для поиска по CurseForge укажите API-ключ в разделе <b>Настройки → Сеть и маркетплейс</b>.
         </div>
       )}
 
@@ -226,7 +302,7 @@ export function MarketplacePage() {
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
       ) : searchQuery.isError ? (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-xs text-red-300">
+        <div className="obsidian-panel rounded-2xl border-red-500/30 p-4 text-xs text-red-300">
           {formatError(searchQuery.error)}
         </div>
       ) : (
@@ -234,62 +310,77 @@ export function MarketplacePage() {
           {(searchQuery.data?.hits ?? []).map((proj) => (
             <div
               key={`${proj.source}-${proj.id}`}
+              onClick={() =>
+                openMarketplaceProject({
+                  source: proj.source === "curseforge" ? "curseforge" : "modrinth",
+                  projectId: proj.id,
+                  projectType: proj.projectType || projectType,
+                })
+              }
               className={`glow-card ${
                 proj.source === "curseforge"
                   ? "glow-card-amber"
                   : projectType === "shader"
                     ? "glow-card-violet"
-                    : projectType === "resourcepack"
+                    : projectType === "resourcepack" || projectType === "modpack"
                       ? "glow-card-blue"
                       : "glow-card-emerald"
-              } p-4 flex gap-3.5`}
+              } p-4 flex gap-3.5 cursor-pointer`}
             >
               {proj.iconUrl ? (
                 <img
                   src={proj.iconUrl}
                   alt={proj.title}
-                  className="w-12 h-12 rounded-xl object-cover bg-zinc-800 shrink-0"
+                  className="relative z-10 w-13 h-13 rounded-2xl object-cover bg-zinc-900 border border-white/10 shrink-0"
                 />
               ) : (
-                <div className="w-12 h-12 rounded-xl bg-zinc-800 flex items-center justify-center text-zinc-500 shrink-0">
+                <div className="relative z-10 glow-icon-tile !w-13 !h-13 !rounded-2xl text-zinc-400 shrink-0">
                   <Package className="w-5 h-5" />
                 </div>
               )}
 
-              <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+              <div className="relative z-10 min-w-0 flex-1 flex flex-col justify-between gap-2">
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-zinc-100 truncate">
+                    <h3 className="text-sm font-bold text-white truncate">
                       {proj.title}
                     </h3>
-                    <span className="text-[11px] font-mono text-zinc-500 shrink-0">
-                      {(proj.downloads / 1000).toFixed(1)}k ↓
+                    <span className="text-[11px] font-mono text-zinc-400 shrink-0">
+                      {proj.downloads >= 1_000_000
+                        ? `${(proj.downloads / 1_000_000).toFixed(1)}M ↓`
+                        : `${(proj.downloads / 1000).toFixed(1)}k ↓`}
                     </span>
                   </div>
-                  <p className="text-xs text-zinc-400 line-clamp-2 mt-0.5">
+                  <p className="text-xs text-zinc-300/80 line-clamp-2 mt-0.5 leading-relaxed">
                     {proj.description}
                   </p>
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] text-zinc-500 truncate">
+                  <span className="text-[11px] text-zinc-400 truncate">
                     by {proj.author}
                   </span>
                   <div className="flex items-center gap-1.5">
-                    <a
-                      href={proj.websiteUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="p-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-zinc-100"
-                      title="Открыть на сайте"
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        api.openExternalUrl(proj.websiteUrl);
+                      }}
+                      className="p-1.5 rounded-full bg-black/45 border border-white/15 text-zinc-300 hover:text-white cursor-pointer"
+                      title="Открыть в браузере"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                    {projectType !== "modpack" && (
+                    </button>
+
+                    {projectType === "modpack" ? (
                       <button
+                        type="button"
                         disabled={installingId === proj.id}
-                        onClick={() => handleInstall(proj.id, proj.title)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 text-zinc-950 hover:bg-emerald-400 disabled:opacity-50 text-xs font-semibold transition cursor-pointer"
+                        onClick={(e) =>
+                          handleInstallModpack(e, proj.id, proj.title, proj.iconUrl)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
                       >
                         {installingId === proj.id ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -298,17 +389,20 @@ export function MarketplacePage() {
                         )}
                         Установить
                       </button>
-                    )}
-                    {projectType === "modpack" && (
-                      <a
-                        href={proj.websiteUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs font-semibold"
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={installingId === proj.id}
+                        onClick={(e) => handleInstallResource(e, proj.id, proj.title)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
                       >
-                        <Sparkles className="w-3.5 h-3.5" />
-                        Скачать .mrpack
-                      </a>
+                        {installingId === proj.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        Установить
+                      </button>
                     )}
                   </div>
                 </div>
