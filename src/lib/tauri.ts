@@ -4,17 +4,34 @@ import type {
   Account,
   AppSettings,
   BackendError,
+  CrashAnalysis,
   CreateInstanceRequest,
   CreateOfflineAccountRequest,
+  DeviceCodeInfo,
+  GcReport,
+  InstalledResource,
   Instance,
   InstanceLogEvent,
   InstanceStatusEvent,
   JavaRuntime,
+  LanWorldAnnouncement,
+  LoaderVersionInfo,
+  MarketplaceSearchResponse,
+  MarketplaceVersion,
+  McLogsUploadResult,
+  McProfile,
+  ModUpdateReport,
+  ResourceKind,
+  ScreenshotInfo,
+  ServerPingResult,
   SystemInfo,
   TaskProgressEvent,
   UpdateInfo,
   UpdateInstanceRequest,
   VersionManifestV2,
+  WorldInfo,
+  YggdrasilLoginResult,
+  YggdrasilProfile,
 } from "./types";
 
 export function formatError(err: unknown): string {
@@ -39,6 +56,31 @@ export const api = {
     invoke<Account>("create_offline_account", { request }),
   setActiveAccount: (id: string) => invoke<Account>("set_active_account", { id }),
   deleteAccount: (id: string) => invoke<void>("delete_account", { id }),
+  msStartDeviceCode: () => invoke<DeviceCodeInfo>("ms_start_device_code"),
+  msPollDeviceCode: (deviceCode: string) =>
+    invoke<Account | null>("ms_poll_device_code", { deviceCode }),
+  yggdrasilLogin: (apiUrl: string, username: string, password: string) =>
+    invoke<YggdrasilLoginResult>("yggdrasil_login", { apiUrl, username, password }),
+  yggdrasilSaveProfile: (
+    apiUrl: string,
+    profile: YggdrasilProfile,
+    accessToken: string,
+    clientToken: string
+  ) =>
+    invoke<Account>("yggdrasil_save_profile", {
+      apiUrl,
+      profile,
+      accessToken,
+      clientToken,
+    }),
+  getMicrosoftProfileDetails: (accountId: string) =>
+    invoke<McProfile>("get_microsoft_profile_details", { accountId }),
+  uploadMicrosoftSkin: (accountId: string, pngBase64: string, variant: string) =>
+    invoke<Account>("upload_microsoft_skin", { accountId, pngBase64, variant }),
+  setMicrosoftCape: (accountId: string, capeId: string | null) =>
+    invoke<Account>("set_microsoft_cape", { accountId, capeId }),
+  setOfflineSkin: (accountId: string, skinDataUrl: string | null, skinModel: string) =>
+    invoke<Account>("set_offline_skin", { accountId, skinDataUrl, skinModel }),
 
   // Versions
   fetchMcVersions: (forceRefresh = false) =>
@@ -74,6 +116,98 @@ export const api = {
   getOnboardingCompleted: () => invoke<boolean>("get_onboarding_completed"),
   setOnboardingCompleted: (completed: boolean) =>
     invoke<void>("set_onboarding_completed", { completed }),
+
+  // Phase 3: Modloaders & CAS Storage
+  fetchLoaderVersions: (loaderType: string, mcVersion: string) =>
+    invoke<LoaderVersionInfo[]>("fetch_loader_versions", { loaderType, mcVersion }),
+  listInstanceResources: (instanceId: string, kind: ResourceKind) =>
+    invoke<InstalledResource[]>("list_instance_resources", { instanceId, kind }),
+  importInstanceResource: (
+    instanceId: string,
+    filePath: string,
+    kind?: ResourceKind | null
+  ) => invoke<InstalledResource>("import_instance_resource", { instanceId, filePath, kind: kind ?? null }),
+  toggleResourceEnabled: (path: string) =>
+    invoke<string>("toggle_resource_enabled", { path }),
+  deleteInstanceResource: (path: string) =>
+    invoke<void>("delete_instance_resource", { path }),
+  runStorageGc: () => invoke<GcReport>("run_storage_gc"),
+
+  // Phase 4: Marketplace & Modpacks
+  marketplaceSearch: (params: {
+    source: string;
+    query: string;
+    projectType: string;
+    mcVersion?: string | null;
+    loader?: string | null;
+    sort?: string | null;
+    offset?: number;
+    limit?: number;
+    curseforgeApiKey?: string | null;
+  }) => invoke<MarketplaceSearchResponse>("marketplace_search", params),
+  marketplaceGetVersions: (
+    projectId: string,
+    mcVersion?: string | null,
+    loader?: string | null
+  ) =>
+    invoke<MarketplaceVersion[]>("marketplace_get_versions", {
+      projectId,
+      mcVersion: mcVersion ?? null,
+      loader: loader ?? null,
+    }),
+  marketplaceInstallProject: (
+    instanceId: string,
+    projectId: string,
+    versionId: string | null,
+    kind: ResourceKind
+  ) =>
+    invoke<string[]>("marketplace_install_project", {
+      instanceId,
+      projectId,
+      versionId,
+      kind,
+    }),
+  updateInstanceMods: (instanceId: string) =>
+    invoke<ModUpdateReport>("update_instance_mods", { instanceId }),
+  installModpackMrpack: (mrpackPath: string, nameOverride?: string | null) =>
+    invoke<Instance>("install_modpack_mrpack", {
+      mrpackPath,
+      nameOverride: nameOverride ?? null,
+    }),
+  exportModpackMrpack: (instanceId: string, destPath: string) =>
+    invoke<string>("export_modpack_mrpack", { instanceId, destPath }),
+
+  // Phase 5: Worlds, Servers, Screenshots, Configs & Diagnostics
+  listInstanceWorlds: (instanceId: string) =>
+    invoke<WorldInfo[]>("list_instance_worlds", { instanceId }),
+  backupInstanceWorld: (instanceId: string, folderName: string) =>
+    invoke<string>("backup_instance_world", { instanceId, folderName }),
+  deleteInstanceWorld: (instanceId: string, folderName: string) =>
+    invoke<void>("delete_instance_world", { instanceId, folderName }),
+  listInstanceScreenshots: (instanceId: string) =>
+    invoke<ScreenshotInfo[]>("list_instance_screenshots", { instanceId }),
+  readInstanceOptions: (instanceId: string) =>
+    invoke<Record<string, string>>("read_instance_options", { instanceId }),
+  writeInstanceOptions: (instanceId: string, options: Record<string, string>) =>
+    invoke<void>("write_instance_options", { instanceId, options }),
+  listInstanceConfigs: (instanceId: string) =>
+    invoke<string[]>("list_instance_configs", { instanceId }),
+  readInstanceConfig: (instanceId: string, relPath: string) =>
+    invoke<string>("read_instance_config", { instanceId, relPath }),
+  writeInstanceConfig: (instanceId: string, relPath: string, content: string) =>
+    invoke<void>("write_instance_config", { instanceId, relPath, content }),
+  pingMcServer: (address: string) =>
+    invoke<ServerPingResult>("ping_mc_server", { address }),
+  analyzeCrashLog: (logText: string) =>
+    invoke<CrashAnalysis>("analyze_crash_log", { logText }),
+  uploadLogToMclogs: (logText: string) =>
+    invoke<McLogsUploadResult>("upload_log_to_mclogs", { logText }),
+
+  // Phase 6: P2P LAN
+  discoverLanWorlds: (timeoutMs = 2000) =>
+    invoke<LanWorldAnnouncement[]>("discover_lan_worlds", { timeoutMs }),
+  broadcastLanWorld: (motd: string, port: number) =>
+    invoke<void>("broadcast_lan_world", { motd, port }),
 };
 
 export const events = {

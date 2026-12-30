@@ -33,13 +33,30 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Tauri NSIS installer
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build frontend
+        run: pnpm build
+
+      - name: Build Supex main binary (release)
+        run: cargo build --release --manifest-path src-tauri/Cargo.toml
+
+      - name: Build custom dark Supex-Setup installer (release)
+        run: cargo build --release --manifest-path installer/src-tauri/Cargo.toml
+
+      - name: Prepare release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item src-tauri/target/release/supex.exe release-assets/supex.exe
+          Copy-Item installer/src-tauri/target/release/supex-setup.exe release-assets/Supex-Setup.exe
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          tagName: v__VERSION__
-          releaseName: "Supex v__VERSION__"
-          releaseBody: "Установщик Supex Launcher для Windows (NSIS). Поддерживает выбор папки установки, проверку Java и автообновление."
-          releaseDraft: false
-          prerelease: false
+          name: "Supex ${{ github.ref_name }}"
+          body: |
+            ## Supex Launcher ${{ github.ref_name }}
+            - **Supex-Setup.exe** — фирменный установщик Supex (выбор папки установки, проверка Java, создание ярлыков).
+            - **supex.exe** — портативный бинарный файл лаунчера.
+          files: |
+            release-assets/Supex-Setup.exe
+            release-assets/supex.exe

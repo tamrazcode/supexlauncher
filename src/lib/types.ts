@@ -169,3 +169,157 @@ export interface UpdateInfo {
   assetSize: number | null;
   publishedAt: string | null;
 }
+
+export interface DeviceCodeInfo {
+  userCode: string;
+  deviceCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+  message: string;
+}
+
+export interface YggdrasilProfile {
+  id: string;
+  name: string;
+}
+
+export interface YggdrasilLoginResult {
+  apiUrl: string;
+  accessToken: string;
+  clientToken: string;
+  availableProfiles: YggdrasilProfile[];
+  selectedProfile: YggdrasilProfile | null;
+}
+
+export interface McSkin {
+  id: string;
+  state: string;
+  url: string;
+  variant: string;
+}
+
+export interface McCape {
+  id: string;
+  state: string;
+  url: string;
+  alias: string;
+}
+
+export interface McProfile {
+  id: string;
+  name: string;
+  skins: McSkin[];
+  capes: McCape[];
+}
+
+export interface LoaderVersionInfo {
+  version: string;
+  stable: boolean;
+  mcVersion: string;
+}
+
+export type ResourceKind = "mod" | "resourcepack" | "shaderpack" | "datapack";
+
+export interface InstalledResource {
+  fileName: string;
+  path: string;
+  kind: ResourceKind;
+  enabled: boolean;
+  sizeBytes: number;
+  sha1: string;
+  modId: string | null;
+  name: string;
+  version: string | null;
+  description: string | null;
+  loader: string | null;
+}
+
+export interface GcReport {
+  removedFiles: number;
+  freedBytes: number;
+}
+
+export interface MarketplaceProject {
+  id: string;
+  slug: string;
+  source: string;
+  projectType: string;
+  title: string;
+  description: string;
+  author: string;
+  iconUrl: string | null;
+  downloads: number;
+  categories: string[];
+  websiteUrl: string;
+}
+
+export interface MarketplaceSearchResponse {
+  hits: MarketplaceProject[];
+  totalHits: number;
+}
+
+export interface MarketplaceVersion {
+  id: string;
+  projectId: string;
+  name: string;
+  versionNumber: string;
+  gameVersions: string[];
+  loaders: string[];
+  downloadUrl: string;
+  fileName: string;
+  sha1: string | null;
+  size: number | null;
+}
+
+export interface ModUpdateReport {
+  checked: number;
+  updated: number;
+  updatedNames: string[];
+}
+
+export interface WorldInfo {
+  folderName: string;
+  path: string;
+  sizeBytes: number;
+  lastModified: number;
+  iconDataUrl: string | null;
+  datapacks: string[];
+}
+
+export interface ScreenshotInfo {
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  dataUrl: string;
+}
+
+export interface ServerPingResult {
+  address: string;
+  online: boolean;
+  motd: string;
+  versionName: string | null;
+  playersOnline: number | null;
+  playersMax: number | null;
+  latencyMs: number | null;
+}
+
+export interface CrashAnalysis {
+  title: string;
+  cause: string;
+  suggestion: string;
+  severity: string;
+}
+
+export interface McLogsUploadResult {
+  url: string;
+  id: string;
+  rawUrl: string;
+}
+
+export interface LanWorldAnnouncement {
+  motd: string;
+  port: number;
+  sourceIp: string;
+}

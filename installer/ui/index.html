@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Установка Supex</title>
+    <style>
+      :root {
+        --bg: #09090b;
+        --panel: #111216;
+        --border: #27272a;
+        --text: #f4f4f5;
+        --muted: #a1a1aa;
+        --emerald: #10b981;
+        --emerald-hover: #34d399;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
+      body { background: var(--bg); color: var(--text); height: 100vh; overflow: hidden; display: flex; flex-direction: column; border: 1px solid var(--border); }
+      .titlebar { height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid #1c1c21; background: rgba(17,18,22,0.9); }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 13px; }
+      .logo { width: 22px; height: 22px; border-radius: 6px; background: linear-gradient(135deg, #34d399, #059669); color: #09090b; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 13px; }
+      .win-btns { display: flex; gap: 6px; }
+      .win-btn { width: 28px; height: 28px; border-radius: 7px; border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 14px; }
+      .win-btn:hover { background: #27272a; color: #fff; }
+      .win-btn.close:hover { background: #dc2626; color: #fff; }
+      .content { flex: 1; padding: 24px 28px; display: flex; flex-direction: column; justify-content: space-between; background: radial-gradient(circle at top right, rgba(16,185,129,0.12), transparent 55%); }
+      h1 { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; }
+      p.sub { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+      .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px; margin-top: 14px; }
+      .label { font-size: 11.5px; color: var(--muted); margin-bottom: 6px; display: block; }
+      .row { display: flex; gap: 8px; }
+      input[type="text"] { flex: 1; background: #09090b; border: 1px solid var(--border); color: var(--text); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; font-family: Consolas, monospace; outline: none; }
+      input[type="text"]:focus { border-color: var(--emerald); }
+      .btn { padding: 9px 16px; border-radius: 10px; font-size: 12.5px; font-weight: 600; border: 1px solid var(--border); background: #18181b; color: var(--text); cursor: pointer; transition: 0.15s; }
+      .btn:hover { background: #27272a; }
+      .btn-primary { background: var(--emerald); color: #09090b; border-color: transparent; }
+      .btn-primary:hover { background: var(--emerald-hover); }
+      .btn-primary:disabled { opacity: 0.55; cursor: not-allowed; }
+      .checks { display: flex; gap: 18px; margin-top: 12px; font-size: 12px; color: #d4d4d8; }
+      .checks label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+      .checks input { accent-color: var(--emerald); }
+      .java-pills { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+      .pill { font-size: 11px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); background: #09090b; color: var(--muted); }
+      .pill.ok { border-color: rgba(16,185,129,0.4); background: rgba(16,185,129,0.12); color: #6ee7b7; }
+      .progress-wrap { margin-top: 14px; display: none; }
+      .bar-bg { height: 8px; border-radius: 999px; background: #1f1f24; overflow: hidden; }
+      .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #34d399); transition: width 0.2s; }
+      .status-row { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
+      .err { margin-top: 10px; font-size: 12px; color: #f87171; display: none; }
+      .footer { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid #1c1c21; }
+      .ver { font-size: 11px; color: #71717a; font-family: Consolas, monospace; }
+    </style>
+  </head>
+  <body>
+    <div class="titlebar" data-tauri-drag-region>
+      <div class="brand" data-tauri-drag-region>
+        <div class="logo">S</div>
+        <span>Установка Supex Launcher</span>
+      </div>
+      <div class="win-btns">
+        <button class="win-btn" id="minBtn">—</button>
+        <button class="win-btn close" id="closeBtn">✕</button>
+      </div>
+    </div>
+
+    <div class="content">
+      <div>
+        <h1>Добро пожаловать в Supex</h1>
+        <p class="sub">Универсальный Minecraft-лаунчер с поддержкой Microsoft, Yggdrasil, оффлайн-профилей, модлоадеров и автообновлений.</p>
+
+        <div class="card">
+          <label class="label">Папка установки</label>
+          <div class="row">
+            <input type="text" id="dirInput" />
+            <button class="btn" id="browseBtn">Обзор...</button>
+          </div>
+          <div class="checks">
+            <label><input type="checkbox" id="desktopChk" checked /> Ярлык на рабочем столе</label>
+            <label><input type="checkbox" id="startChk" checked /> Ярлык в меню «Пуск»</label>
+          </div>
+        </div>
+
+        <div class="card">
+          <label class="label">Проверка окружения Java</label>
+          <div class="java-pills" id="javaPills">
+            <span class="pill">Сканирование...</span>
+          </div>
+        </div>
+
+        <div class="progress-wrap" id="progressWrap">
+          <div class="bar-bg"><div class="bar-fill" id="barFill"></div></div>
+          <div class="status-row">
+            <span id="statusText">Подготовка...</span>
+            <span id="pctText">0%</span>
+          </div>
+        </div>
+        <div class="err" id="errBox"></div>
+      </div>
+
+      <div class="footer">
+        <span class="ver">Supex Setup • github.com/tamrazcode/supexlauncher</span>
+        <div class="row">
+          <button class="btn btn-primary" id="installBtn">Установить Supex</button>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const { invoke } = window.__TAURI__.core;
+      const { listen } = window.__TAURI__.event;
+      const appWindow = window.__TAURI__.window.getCurrentWindow();
+
+      const dirInput = document.getElementById("dirInput");
+      const browseBtn = document.getElementById("browseBtn");
+      const installBtn = document.getElementById("installBtn");
+      const progressWrap = document.getElementById("progressWrap");
+      const barFill = document.getElementById("barFill");
+      const statusText = document.getElementById("statusText");
+      const pctText = document.getElementById("pctText");
+      const errBox = document.getElementById("errBox");
+      const javaPills = document.getElementById("javaPills");
+
+      let installedExe = null;
+
+      document.getElementById("minBtn").onclick = () => appWindow.minimize();
+      document.getElementById("closeBtn").onclick = () => appWindow.close();
+
+      invoke("get_default_install_dir").then((d) => (dirInput.value = d));
+
+      invoke("check_system_java").then((j) => {
+        javaPills.innerHTML = "";
+        const items = [
+          { label: "Java 21 (MC 1.21+)", ok: j.hasJava21 },
+          { label: "Java 17 (MC 1.18–1.20)", ok: j.hasJava17 },
+          { label: "Java 8 (MC 1.12.2)", ok: j.hasJava8 },
+        ];
+        items.forEach((it) => {
+          const el = document.createElement("span");
+          el.className = "pill" + (it.ok ? " ok" : "");
+          el.textContent = (it.ok ? "✓ " : "• ") + it.label + (it.ok ? "" : " (автоскачается)");
+          javaPills.appendChild(el);
+        });
+      });
+
+      browseBtn.onclick = async () => {
+        const picked = await invoke("browse_install_dir", { initial: dirInput.value });
+        if (picked) dirInput.value = picked;
+      };
+
+      listen("install://progress", (ev) => {
+        const p = ev.payload;
+        progressWrap.style.display = "block";
+        barFill.style.width = p.percent + "%";
+        statusText.textContent = p.detail;
+        pctText.textContent = p.percent + "%";
+      });
+
+      installBtn.onclick = async () => {
+        if (installedExe) {
+          await invoke("launch_installed_supex", { exePath: installedExe });
+          appWindow.close();
+          return;
+        }
+        errBox.style.display = "none";
+        installBtn.disabled = true;
+        browseBtn.disabled = true;
+        progressWrap.style.display = "block";
+        try {
+          installedExe = await invoke("run_install", {
+            installDir: dirInput.value,
+            desktopShortcut: document.getElementById("desktopChk").checked,
+            startMenuShortcut: document.getElementById("startChk").checked,
+          });
+          installBtn.disabled = false;
+          installBtn.textContent = "Запустить Supex";
+        } catch (err) {
+          errBox.textContent = String(err);
+          errBox.style.display = "block";
+          installBtn.disabled = false;
+          browseBtn.disabled = false;
+        }
+      };
+    </script>
+  </body>
+</html>

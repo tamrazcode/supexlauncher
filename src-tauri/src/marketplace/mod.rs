@@ -1,0 +1,757 @@
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use zip::{write::SimpleFileOptions, ZipArchive, ZipWriter};
+
+use crate::config::LauncherPaths;
+use crate::db::Database;
+use crate::downloader::{DownloadItem, Downloader, ProgressCallback};
+use crate::error::{AppError, AppResult};
+use crate::instances::{self, CreateInstanceRequest, Instance};
+use crate::java::sanitize_archive_path;
+use crate::storage::{self, ResourceKind};
+
+const MODRINTH_API: &str = "https://api.modrinth.com/v2";
+const CURSEFORGE_API: &str = "https://api.curseforge.com/v1";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceProject {
+    pub id: String,
+    pub slug: String,
+    pub source: String, // "modrinth" | "curseforge"
+    pub project_type: String,
+    pub title: String,
+    pub description: String,
+    pub author: String,
+    pub icon_url: Option<String>,
+    pub downloads: u64,
+    pub categories: Vec<String>,
+    pub website_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceSearchResponse {
+    pub hits: Vec<MarketplaceProject>,
+    pub total_hits: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceDependency {
+    pub project_id: Option<String>,
+    pub version_id: Option<String>,
+    pub dependency_type: String, // "required" | "optional" | "incompatible"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketplaceVersion {
+    pub id: String,
+    pub project_id: String,
+    pub name: String,
+    pub version_number: String,
+    pub game_versions: Vec<String>,
+    pub loaders: Vec<String>,
+    pub download_url: String,
+    pub file_name: String,
+    pub sha1: Option<String>,
+    pub size: Option<u64>,
+    pub dependencies: Vec<MarketplaceDependency>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateReport {
+    pub checked: usize,
+    pub updated: usize,
+    pub updated_names: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MrSearchResp {
+    hits: Vec<MrSearchHit>,
+    total_hits: u64,
+}
+
+#[derive(Debug, Deserialize)]
+struct MrSearchHit {
+    project_id: String,
+    slug: String,
+    project_type: String,
+    title: String,
+    description: String,
+    author: String,
+    icon_url: Option<String>,
+    downloads: u64,
+    #[serde(default)]
+    categories: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MrVersion {
+    id: String,
+    project_id: String,
+    name: String,
+    version_number: String,
+    #[serde(default)]
+    game_versions: Vec<String>,
+    #[serde(default)]
+    loaders: Vec<String>,
+    #[serde(default)]
+    files: Vec<MrFile>,
+    #[serde(default)]
+    dependencies: Vec<MrDependency>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MrFile {
+    url: String,
+    filename: String,
+    #[serde(default)]
+    primary: bool,
+    size: u64,
+    hashes: HashMap<String, String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MrDependency {
+    project_id: Option<String>,
+    version_id: Option<String>,
+    dependency_type: String,
+}
+
+pub async fn search_modrinth(
+    client: &Client,
+    query: &str,
+    project_type: &str,
+    mc_version: Option<&str>,
+    loader: Option<&str>,
+    sort: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> AppResult<MarketplaceSearchResponse> {
+    let mut facets: Vec<Vec<String>> = vec![vec![format!("project_type:{}", project_type)]];
+    if let Some(v) = mc_version.filter(|s| !s.trim().is_empty()) {
+        facets.push(vec![format!("versions:{}", v)]);
+    }
+    if project_type == "mod" || project_type == "modpack" {
+        if let Some(l) = loader.filter(|s| !s.trim().is_empty() && *s != "vanilla") {
+            facets.push(vec![format!("categories:{}", l.to_lowercase())]);
+        }
+    }
+
+    let facets_json = serde_json::to_string(&facets)?;
+    let index = sort.unwrap_or("relevance");
+
+    let resp: MrSearchResp = client
+        .get(format!("{}/search", MODRINTH_API))
+        .query(&[
+            ("query", query.to_string()),
+            ("facets", facets_json),
+            ("index", index.to_string()),
+            ("offset", offset.to_string()),
+            ("limit", limit.clamp(1, 50).to_string()),
+        ])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let hits = resp
+        .hits
+        .into_iter()
+        .map(|h| {
+            let web_seg = match h.project_type.as_str() {
+                "modpack" => "modpack",
+                "resourcepack" => "resourcepack",
+                "shader" => "shader",
+                "datapack" => "datapack",
+                _ => "mod",
+            };
+            MarketplaceProject {
+                id: h.project_id,
+                website_url: format!("https://modrinth.com/{}/{}", web_seg, h.slug),
+                slug: h.slug,
+                source: "modrinth".to_string(),
+                project_type: h.project_type,
+                title: h.title,
+                description: h.description,
+                author: h.author,
+                icon_url: h.icon_url,
+                downloads: h.downloads,
+                categories: h.categories,
+            }
+        })
+        .collect();
+
+    Ok(MarketplaceSearchResponse {
+        hits,
+        total_hits: resp.total_hits,
+    })
+}
+
+pub async fn get_modrinth_versions(
+    client: &Client,
+    project_id: &str,
+    mc_version: Option<&str>,
+    loader: Option<&str>,
+) -> AppResult<Vec<MarketplaceVersion>> {
+    let mut query_params: Vec<(&str, String)> = Vec::new();
+    if let Some(v) = mc_version.filter(|s| !s.trim().is_empty()) {
+        query_params.push(("game_versions", serde_json::to_string(&vec![v])?));
+    }
+    if let Some(l) = loader.filter(|s| !s.trim().is_empty() && *s != "vanilla") {
+        query_params.push(("loaders", serde_json::to_string(&vec![l.to_lowercase()])?));
+    }
+
+    let raw: Vec<MrVersion> = client
+        .get(format!("{}/project/{}/version", MODRINTH_API, project_id))
+        .query(&query_params)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    Ok(raw.into_iter().filter_map(map_mr_version).collect())
+}
+
+fn map_mr_version(v: MrVersion) -> Option<MarketplaceVersion> {
+    let primary = v
+        .files
+        .iter()
+        .find(|f| f.primary)
+        .or_else(|| v.files.first())?;
+    Some(MarketplaceVersion {
+        id: v.id,
+        project_id: v.project_id,
+        name: v.name,
+        version_number: v.version_number,
+        game_versions: v.game_versions,
+        loaders: v.loaders,
+        download_url: primary.url.clone(),
+        file_name: primary.filename.clone(),
+        sha1: primary.hashes.get("sha1").cloned(),
+        size: Some(primary.size),
+        dependencies: v
+            .dependencies
+            .into_iter()
+            .map(|d| MarketplaceDependency {
+                project_id: d.project_id,
+                version_id: d.version_id,
+                dependency_type: d.dependency_type,
+            })
+            .collect(),
+    })
+}
+
+/// Installs a Modrinth project version (and recursively its `required` dependencies) into global CAS + instance hardlink.
+pub async fn install_modrinth_project(
+    downloader: &Downloader,
+    paths: &LauncherPaths,
+    instance_dir: &Path,
+    project_id: &str,
+    version_id: Option<&str>,
+    mc_version: &str,
+    loader: &str,
+    kind: ResourceKind,
+    on_progress: Option<ProgressCallback>,
+) -> AppResult<Vec<String>> {
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut installed_files: Vec<String> = Vec::new();
+    let mut queue: Vec<(String, Option<String>)> =
+        vec![(project_id.to_string(), version_id.map(String::from))];
+
+    while let Some((pid, vid)) = queue.pop() {
+        if !visited.insert(pid.clone()) {
+            continue;
+        }
+
+        let chosen: MarketplaceVersion = if let Some(exact_vid) = vid {
+            let raw: MrVersion = downloader
+                .client()
+                .get(format!("{}/version/{}", MODRINTH_API, exact_vid))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            map_mr_version(raw)
+                .ok_or_else(|| AppError::NotFound("Version has no downloadable files".into()))?
+        } else {
+            let filter_loader = if kind == ResourceKind::Mod {
+                Some(loader)
+            } else {
+                None
+            };
+            let versions =
+                get_modrinth_versions(downloader.client(), &pid, Some(mc_version), filter_loader)
+                    .await?;
+            versions
+                .into_iter()
+                .next()
+                .ok_or_else(|| {
+                    AppError::NotFound(format!(
+                        "No compatible version found for project {} (MC {} / {})",
+                        pid, mc_version, loader
+                    ))
+                })?
+        };
+
+        // Download to temp, store in CAS, hardlink into instance
+        let tmp_dest = paths.temp_dir().join(&chosen.file_name);
+        downloader
+            .download_single(
+                &format!("mr-{}", chosen.id),
+                &chosen.name,
+                "downloading",
+                DownloadItem {
+                    url: chosen.download_url.clone(),
+                    dest: tmp_dest.clone(),
+                    sha1: chosen.sha1.clone(),
+                    sha256: None,
+                    size: chosen.size,
+                },
+                on_progress.clone(),
+            )
+            .await?;
+
+        let (_sha1, pool_path) = storage::store_in_cas(paths, &tmp_dest)?;
+        let target_path = instance_dir.join(kind.folder_name()).join(&chosen.file_name);
+        storage::hardlink_or_copy(&pool_path, &target_path)?;
+        let _ = fs::remove_file(&tmp_dest);
+        installed_files.push(chosen.file_name.clone());
+
+        // Enqueue required dependencies
+        for dep in chosen.dependencies {
+            if dep.dependency_type == "required" {
+                if let Some(dep_pid) = dep.project_id {
+                    if !visited.contains(&dep_pid) {
+                        queue.push((dep_pid, dep.version_id));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(installed_files)
+}
+
+/// Checks all installed mods in an instance against Modrinth by SHA-1 and updates outdated ones in 1 click.
+pub async fn update_instance_mods_modrinth(
+    downloader: &Downloader,
+    paths: &LauncherPaths,
+    instance_dir: &Path,
+    mc_version: &str,
+    loader: &str,
+    on_progress: Option<ProgressCallback>,
+) -> AppResult<ModUpdateReport> {
+    let installed = storage::list_instance_resources(instance_dir, ResourceKind::Mod)?;
+    if installed.is_empty() {
+        return Ok(ModUpdateReport {
+            checked: 0,
+            updated: 0,
+            updated_names: Vec::new(),
+        });
+    }
+
+    let hashes: Vec<String> = installed.iter().map(|r| r.sha1.clone()).collect();
+    let by_hash: HashMap<String, _> = installed
+        .iter()
+        .map(|r| (r.sha1.clone(), r.clone()))
+        .collect();
+
+    let loaders = if loader == "vanilla" || loader.is_empty() {
+        vec!["fabric".to_string(), "forge".to_string(), "neoforge".to_string()]
+    } else {
+        vec![loader.to_lowercase()]
+    };
+
+    let resp: HashMap<String, MrVersion> = downloader
+        .client()
+        .post(format!("{}/version_files/update", MODRINTH_API))
+        .json(&json!({
+            "hashes": hashes,
+            "algorithm": "sha1",
+            "loaders": loaders,
+            "game_versions": [mc_version]
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let mut updated_names = Vec::new();
+    for (old_hash, latest_raw) in resp {
+        let Some(latest) = map_mr_version(latest_raw) else {
+            continue;
+        };
+        if latest.sha1.as_deref() == Some(old_hash.as_str()) {
+            continue; // Already up to date
+        }
+        let Some(old_res) = by_hash.get(&old_hash) else {
+            continue;
+        };
+
+        let tmp = paths.temp_dir().join(&latest.file_name);
+        downloader
+            .download_single(
+                &format!("mod-upd-{}", latest.id),
+                &format!("Обновление {}", old_res.name),
+                "updating",
+                DownloadItem {
+                    url: latest.download_url,
+                    dest: tmp.clone(),
+                    sha1: latest.sha1,
+                    sha256: None,
+                    size: latest.size,
+                },
+                on_progress.clone(),
+            )
+            .await?;
+
+        let (_, pool) = storage::store_in_cas(paths, &tmp)?;
+        let new_target = instance_dir.join("mods").join(&latest.file_name);
+        storage::hardlink_or_copy(&pool, &new_target)?;
+        let _ = fs::remove_file(&tmp);
+        if Path::new(&old_res.path) != new_target {
+            let _ = fs::remove_file(&old_res.path);
+        }
+        updated_names.push(old_res.name.clone());
+    }
+
+    Ok(ModUpdateReport {
+        checked: installed.len(),
+        updated: updated_names.len(),
+        updated_names,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MrPackIndex {
+    name: String,
+    #[serde(default)]
+    summary: Option<String>,
+    dependencies: HashMap<String, String>,
+    #[serde(default)]
+    files: Vec<MrPackFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct MrPackFile {
+    path: String,
+    hashes: HashMap<String, String>,
+    #[serde(default)]
+    downloads: Vec<String>,
+    #[serde(rename = "fileSize")]
+    file_size: Option<u64>,
+    env: Option<HashMap<String, String>>,
+}
+
+/// Installs a Modrinth `.mrpack` modpack file into a brand-new isolated Supex instance.
+pub async fn install_mrpack(
+    downloader: &Downloader,
+    db: &Database,
+    paths: &LauncherPaths,
+    mrpack_path: &Path,
+    name_override: Option<String>,
+    on_progress: Option<ProgressCallback>,
+) -> AppResult<Instance> {
+    let index: MrPackIndex = {
+        let f = File::open(mrpack_path)?;
+        let mut arc = ZipArchive::new(f)?;
+        let mut entry = arc
+            .by_name("modrinth.index.json")
+            .map_err(|_| AppError::Validation("Invalid .mrpack: missing modrinth.index.json".into()))?;
+        let mut s = String::new();
+        entry.read_to_string(&mut s)?;
+        serde_json::from_str(&s)?
+    };
+
+    let mc_version = index
+        .dependencies
+        .get("minecraft")
+        .cloned()
+        .ok_or_else(|| AppError::Validation(".mrpack missing minecraft version".into()))?;
+
+    let (loader_type, loader_version) = if let Some(v) = index.dependencies.get("fabric-loader") {
+        ("fabric".to_string(), Some(v.clone()))
+    } else if let Some(v) = index.dependencies.get("quilt-loader") {
+        ("quilt".to_string(), Some(v.clone()))
+    } else if let Some(v) = index.dependencies.get("neoforge") {
+        ("neoforge".to_string(), Some(v.clone()))
+    } else if let Some(v) = index.dependencies.get("forge") {
+        ("forge".to_string(), Some(v.clone()))
+    } else {
+        ("vanilla".to_string(), None)
+    };
+
+    let inst = instances::create_instance(
+        db,
+        paths,
+        CreateInstanceRequest {
+            name: name_override
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(index.name),
+            mc_version,
+            loader_type,
+            loader_version,
+            group_name: Some("Modpacks".into()),
+            description: index.summary,
+            java_path: None,
+            min_memory_mb: Some(512),
+            max_memory_mb: Some(4096),
+            jvm_args: vec![],
+            window_width: None,
+            window_height: None,
+            fullscreen: false,
+        },
+    )?;
+
+    let inst_dir = PathBuf::from(&inst.dir_path);
+
+    // Download all client files declared in modrinth.index.json
+    let mut dl_items = Vec::new();
+    for mf in index.files {
+        if let Some(env_map) = &mf.env {
+            if env_map.get("client").map(|s| s.as_str()) == Some("unsupported") {
+                continue;
+            }
+        }
+        let Some(url) = mf.downloads.first() else {
+            continue;
+        };
+        let safe_rel = sanitize_archive_path(&mf.path)?;
+        dl_items.push(DownloadItem {
+            url: url.clone(),
+            dest: inst_dir.join(safe_rel),
+            sha1: mf.hashes.get("sha1").cloned(),
+            sha256: None,
+            size: mf.file_size,
+        });
+    }
+
+    downloader
+        .download_batch(
+            &format!("mrpack-{}", inst.id),
+            &format!("Установка модпака {}", inst.name),
+            "modpack",
+            dl_items,
+            12,
+            on_progress,
+        )
+        .await?;
+
+    // Extract overrides/ and client-overrides/ safely with Zip Slip protection
+    let f = File::open(mrpack_path)?;
+    let mut arc = ZipArchive::new(f)?;
+    for i in 0..arc.len() {
+        let mut entry = arc.by_index(i)?;
+        let raw_name = entry.name().to_string();
+        let rel = raw_name
+            .strip_prefix("overrides/")
+            .or_else(|| raw_name.strip_prefix("client-overrides/"));
+        let Some(rel_str) = rel else {
+            continue;
+        };
+        if rel_str.is_empty() || entry.is_dir() {
+            continue;
+        }
+        let safe_rel = sanitize_archive_path(rel_str)?;
+        let out_path = inst_dir.join(safe_rel);
+        if let Some(p) = out_path.parent() {
+            fs::create_dir_all(p)?;
+        }
+        let mut out_f = File::create(&out_path)?;
+        std::io::copy(&mut entry, &mut out_f)?;
+    }
+
+    Ok(inst)
+}
+
+/// Exports an instance to a `.mrpack` archive (with `modrinth.index.json` + `overrides/`).
+pub fn export_instance_mrpack(inst: &Instance, dest_path: &Path) -> AppResult<String> {
+    let inst_dir = PathBuf::from(&inst.dir_path);
+    let mut deps = HashMap::new();
+    deps.insert("minecraft".to_string(), inst.mc_version.clone());
+    if let Some(lv) = &inst.loader_version {
+        let key = match inst.loader_type.as_str() {
+            "fabric" => "fabric-loader",
+            "quilt" => "quilt-loader",
+            "neoforge" => "neoforge",
+            "forge" => "forge",
+            _ => "",
+        };
+        if !key.is_empty() {
+            deps.insert(key.to_string(), lv.clone());
+        }
+    }
+
+    let index = json!({
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": "1.0.0",
+        "name": inst.name,
+        "summary": inst.description.clone().unwrap_or_default(),
+        "files": [],
+        "dependencies": deps
+    });
+
+    if let Some(p) = dest_path.parent() {
+        fs::create_dir_all(p)?;
+    }
+    let file = File::create(dest_path)?;
+    let mut zip = ZipWriter::new(file);
+    let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    zip.start_file("modrinth.index.json", opts)?;
+    zip.write_all(serde_json::to_string_pretty(&index)?.as_bytes())?;
+
+    for sub in ["mods", "config", "resourcepacks", "shaderpacks"] {
+        let src_sub = inst_dir.join(sub);
+        if src_sub.is_dir() {
+            add_dir_to_zip(&mut zip, &src_sub, &format!("overrides/{}", sub), opts)?;
+        }
+    }
+
+    zip.finish()?;
+    Ok(dest_path.to_string_lossy().to_string())
+}
+
+fn add_dir_to_zip(
+    zip: &mut ZipWriter<File>,
+    dir: &Path,
+    prefix: &str,
+    opts: SimpleFileOptions,
+) -> AppResult<()> {
+    for entry in fs::read_dir(dir)?.flatten() {
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        let entry_path = format!("{}/{}", prefix, name);
+        if p.is_dir() {
+            add_dir_to_zip(zip, &p, &entry_path, opts)?;
+        } else if p.is_file() {
+            zip.start_file(&entry_path, opts)?;
+            let mut f = File::open(&p)?;
+            std::io::copy(&mut f, zip)?;
+        }
+    }
+    Ok(())
+}
+
+/// Searches CurseForge Core API v1 when an API key is configured.
+pub async fn search_curseforge(
+    client: &Client,
+    api_key: &str,
+    query: &str,
+    project_type: &str,
+    mc_version: Option<&str>,
+    offset: usize,
+    limit: usize,
+) -> AppResult<MarketplaceSearchResponse> {
+    if api_key.trim().is_empty() {
+        return Err(AppError::Validation(
+            "Для поиска по CurseForge укажите API-ключ в Настройках.".into(),
+        ));
+    }
+    let class_id = match project_type {
+        "modpack" => 4471,
+        "resourcepack" => 12,
+        "shader" => 6552,
+        _ => 6, // Mods
+    };
+
+    let mut params = vec![
+        ("gameId", "432".to_string()),
+        ("classId", class_id.to_string()),
+        ("searchFilter", query.to_string()),
+        ("index", offset.to_string()),
+        ("pageSize", limit.clamp(1, 50).to_string()),
+    ];
+    if let Some(v) = mc_version.filter(|s| !s.trim().is_empty()) {
+        params.push(("gameVersion", v.to_string()));
+    }
+
+    let raw: serde_json::Value = client
+        .get(format!("{}/mods/search", CURSEFORGE_API))
+        .header("x-api-key", api_key)
+        .query(&params)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let mut hits = Vec::new();
+    if let Some(arr) = raw.get("data").and_then(|d| d.as_array()) {
+        for item in arr {
+            let id = item.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+            let slug = item
+                .get("slug")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            hits.push(MarketplaceProject {
+                id: id.to_string(),
+                slug: slug.clone(),
+                source: "curseforge".to_string(),
+                project_type: project_type.to_string(),
+                title: item
+                    .get("name")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                description: item
+                    .get("summary")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                author: item
+                    .get("authors")
+                    .and_then(|a| a.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|a| a.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("Unknown")
+                    .to_string(),
+                icon_url: item
+                    .get("logo")
+                    .and_then(|l| l.get("thumbnailUrl"))
+                    .and_then(|u| u.as_str())
+                    .map(String::from),
+                downloads: item
+                    .get("downloadCount")
+                    .and_then(|x| x.as_u64())
+                    .unwrap_or(0),
+                categories: vec![],
+                website_url: item
+                    .get("links")
+                    .and_then(|l| l.get("websiteUrl"))
+                    .and_then(|u| u.as_str())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("https://www.curseforge.com/minecraft/mc-mods/{}", slug)),
+            });
+        }
+    }
+
+    let total = raw
+        .get("pagination")
+        .and_then(|p| p.get("totalCount"))
+        .and_then(|t| t.as_u64())
+        .unwrap_or(hits.len() as u64);
+
+    Ok(MarketplaceSearchResponse {
+        hits,
+        total_hits: total,
+    })
+}

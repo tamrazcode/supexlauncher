@@ -296,25 +296,43 @@ export function SettingsPage() {
               Supex v{sysInfoQuery.data.appVersion} • {sysInfoQuery.data.os} (
               {sysInfoQuery.data.arch}) • RAM: {sysInfoQuery.data.totalMemoryMb} MB
             </div>
-            <button
-              onClick={async () => {
-                try {
-                  const info = await api.checkForUpdates();
-                  queryClient.setQueryData(["app-update"], info);
-                  if (info.hasUpdate) {
-                    showToast("info", `Доступно обновление Supex v${info.latestVersion}`);
-                  } else {
-                    showToast("success", `У вас актуальная версия Supex v${info.currentVersion}`);
+            <div className="flex items-center gap-2">
+              <button
+                onClick={async () => {
+                  try {
+                    const rep = await api.runStorageGc();
+                    showToast(
+                      "success",
+                      `Очищено файлов: ${rep.removedFiles} (${(rep.freedBytes / (1024 * 1024)).toFixed(1)} МБ)`
+                    );
+                  } catch (e) {
+                    showToast("error", formatError(e));
                   }
-                } catch (e) {
-                  showToast("error", formatError(e));
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              {locale === "ru" ? "Проверить обновления" : "Check for updates"}
-            </button>
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                Очистить хранилище (GC)
+              </button>
+              <button
+                onClick={async () => {
+                  try {
+                    const info = await api.checkForUpdates();
+                    queryClient.setQueryData(["app-update"], info);
+                    if (info.hasUpdate) {
+                      showToast("info", `Доступно обновление Supex v${info.latestVersion}`);
+                    } else {
+                      showToast("success", `У вас актуальная версия Supex v${info.currentVersion}`);
+                    }
+                  } catch (e) {
+                    showToast("error", formatError(e));
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 text-xs text-zinc-300 hover:bg-zinc-800 cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                {locale === "ru" ? "Проверить обновления" : "Check for updates"}
+              </button>
+            </div>
           </div>
         </section>
       )}

@@ -2,9 +2,11 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Boxes,
+  Compass,
   Settings,
   User,
   Users,
+  Wifi,
   X,
 } from "lucide-react";
 import { useAppStore, type PageId } from "../stores/appStore";
@@ -30,6 +32,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const navItems: { id: PageId; label: string; icon: typeof Boxes }[] = [
     { id: "instances", label: t.nav.instances, icon: Boxes },
+    { id: "marketplace", label: locale === "ru" ? "Маркетплейс" : "Marketplace", icon: Compass },
+    { id: "lan", label: locale === "ru" ? "Серверы / LAN" : "Servers & LAN", icon: Wifi },
     { id: "accounts", label: t.nav.accounts, icon: Users },
     { id: "settings", label: t.nav.settings, icon: Settings },
   ];
@@ -90,7 +94,11 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
               <div className="text-[11px] text-zinc-500 truncate">
                 {activeAccount
-                  ? t.accounts.offlineBadge
+                  ? activeAccount.accountType === "microsoft"
+                    ? "Microsoft"
+                    : activeAccount.accountType === "yggdrasil"
+                      ? "Yggdrasil"
+                      : t.accounts.offlineBadge
                   : locale === "ru"
                     ? "Нажмите, чтобы добавить"
                     : "Click to add"}

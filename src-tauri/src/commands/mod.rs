@@ -1,18 +1,30 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use tauri::{AppHandle, Emitter, State};
 
+use crate::auth::microsoft::{self, DeviceCodeInfo, McProfile};
+use crate::auth::yggdrasil::{self, YggdrasilLoginResult, YggdrasilProfile};
 use crate::auth::{self, Account, CreateOfflineAccountRequest};
 use crate::config::{collect_system_info, AppSettings, SystemInfo};
+use crate::diagnostics::{self, CrashAnalysis, McLogsUploadResult};
 use crate::downloader::{ProgressCallback, TaskProgressEvent};
 use crate::error::{AppError, AppResult};
 use crate::instances::{self, CreateInstanceRequest, Instance, UpdateInstanceRequest};
 use crate::java::{self, JavaRuntime};
 use crate::launcher;
+use crate::marketplace::{
+    self, MarketplaceSearchResponse, MarketplaceVersion, ModUpdateReport,
+};
+use crate::p2p::{self, LanWorldAnnouncement};
+use crate::storage::{self, GcReport, InstalledResource, ResourceKind};
 use crate::updater::{self, UpdateInfo};
+use crate::versions::modloaders::{self, LoaderVersionInfo};
 use crate::versions::{self, VersionManifestV2};
+use crate::worlds::{self, ScreenshotInfo, ServerPingResult, WorldInfo};
 use crate::AppState;
 
 // ─── System & Settings ────────────────────────────────────────────────────────
@@ -80,6 +92,161 @@ pub fn set_active_account(state: State<'_, AppState>, id: String) -> AppResult<A
 #[tauri::command]
 pub fn delete_account(state: State<'_, AppState>, id: String) -> AppResult<()> {
     auth::delete_account(&state.db, &id)
+}
+
+#[tauri::command]
+pub async fn ms_start_device_code(state: State<'_, AppState>) -> AppResult<DeviceCodeInfo> {
+    microsoft::start_device_code_flow(state.downloader.client()).await
+}
+
+#[tauri::command]
+pub async fn ms_poll_device_code(
+    state: State<'_, AppState>,
+    device_code: String,
+) -> AppResult<Option<Account>> {
+    let maybe_auth =
+        microsoft::poll_device_code_once(state.downloader.client(), &device_code).await?;
+    match maybe_auth {
+        Some(auth_res) => {
+            let acc = auth::upsert_microsoft_account(&state.db, &auth_res)?;
+            Ok(Some(acc))
+        }
+        None => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub async fn yggdrasil_login(
+    state: State<'_, AppState>,
+    api_url: String,
+    username: String,
+    password: String,
+) -> AppResult<YggdrasilLoginResult> {
+    yggdrasil::authenticate(state.downloader.client(), &api_url, &username, &password).await
+}
+
+#[tauri::command]
+pub async fn yggdrasil_save_profile(
+    state: State<'_, AppState>,
+    api_url: String,
+    profile: YggdrasilProfile,
+    access_token: String,
+    client_token: String,
+) -> AppResult<Account> {
+    auth::upsert_yggdrasil_account(&state.db, &api_url, &profile, access_token, client_token)
+}
+
+#[tauri::command]
+pub async fn get_microsoft_profile_details(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> AppResult<McProfile> {
+    let tok =
+        auth::get_valid_microsoft_token(&state.db, state.downloader.client(), &account_id).await?;
+    microsoft::fetch_mc_profile(state.downloader.client(), &tok).await
+}
+
+#[tauri::command]
+pub async fn upload_microsoft_skin(
+    state: State<'_, AppState>,
+    account_id: String,
+    png_base64: String,
+    variant: String,
+) -> AppResult<Account> {
+    let clean_b64 = png_base64
+        .split_once(',')
+        .map(|(_, rhs)| rhs)
+        .unwrap_or(&png_base64);
+    let png_bytes = BASE64
+        .decode(clean_b64)
+        .map_err(|_| AppError::Validation("Некорректные данные PNG-скина".into()))?;
+    let tok =
+        auth::get_valid_microsoft_token(&state.db, state.downloader.client(), &account_id).await?;
+    let profile =
+        microsoft::upload_mc_skin(state.downloader.client(), &tok, png_bytes, &variant).await?;
+    let active_skin = profile
+        .skins
+        .iter()
+        .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"))
+        .or_else(|| profile.skins.first());
+    let active_cape = profile
+        .capes
+        .iter()
+        .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"));
+    let model = active_skin
+        .map(|s| {
+            if s.variant.eq_ignore_ascii_case("SLIM") {
+                "slim"
+            } else {
+                "classic"
+            }
+        })
+        .unwrap_or("classic");
+    auth::update_account_skin_fields(
+        &state.db,
+        &account_id,
+        active_skin.map(|s| s.url.as_str()),
+        model,
+        active_cape.map(|c| c.url.as_str()),
+    )
+}
+
+#[tauri::command]
+pub async fn set_microsoft_cape(
+    state: State<'_, AppState>,
+    account_id: String,
+    cape_id: Option<String>,
+) -> AppResult<Account> {
+    let tok =
+        auth::get_valid_microsoft_token(&state.db, state.downloader.client(), &account_id).await?;
+    let profile =
+        microsoft::set_mc_cape(state.downloader.client(), &tok, cape_id.as_deref()).await?;
+    let active_skin = profile
+        .skins
+        .iter()
+        .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"))
+        .or_else(|| profile.skins.first());
+    let active_cape = profile
+        .capes
+        .iter()
+        .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"));
+    let model = active_skin
+        .map(|s| {
+            if s.variant.eq_ignore_ascii_case("SLIM") {
+                "slim"
+            } else {
+                "classic"
+            }
+        })
+        .unwrap_or("classic");
+    auth::update_account_skin_fields(
+        &state.db,
+        &account_id,
+        active_skin.map(|s| s.url.as_str()),
+        model,
+        active_cape.map(|c| c.url.as_str()),
+    )
+}
+
+#[tauri::command]
+pub fn set_offline_skin(
+    state: State<'_, AppState>,
+    account_id: String,
+    skin_data_url: Option<String>,
+    skin_model: String,
+) -> AppResult<Account> {
+    let model = if skin_model.eq_ignore_ascii_case("slim") {
+        "slim"
+    } else {
+        "classic"
+    };
+    auth::update_account_skin_fields(
+        &state.db,
+        &account_id,
+        skin_data_url.as_deref(),
+        model,
+        None,
+    )
 }
 
 // ─── Versions ─────────────────────────────────────────────────────────────────
@@ -267,4 +434,309 @@ pub fn set_onboarding_completed(state: State<'_, AppState>, completed: bool) -> 
     state
         .db
         .set_setting("onboarding_completed", if completed { "true" } else { "false" })
+}
+
+// ─── Phase 3: Modloaders & Global CAS Storage ─────────────────────────────────
+
+#[tauri::command]
+pub async fn fetch_loader_versions(
+    state: State<'_, AppState>,
+    loader_type: String,
+    mc_version: String,
+) -> AppResult<Vec<LoaderVersionInfo>> {
+    modloaders::fetch_loader_versions(state.downloader.client(), &loader_type, &mc_version).await
+}
+
+#[tauri::command]
+pub fn list_instance_resources(
+    state: State<'_, AppState>,
+    instance_id: String,
+    kind: ResourceKind,
+) -> AppResult<Vec<InstalledResource>> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    storage::list_instance_resources(&dir, kind)
+}
+
+#[tauri::command]
+pub fn import_instance_resource(
+    state: State<'_, AppState>,
+    instance_id: String,
+    file_path: String,
+    kind: Option<ResourceKind>,
+) -> AppResult<InstalledResource> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    storage::import_resource_to_instance(&state.paths, &dir, Path::new(&file_path), kind)
+}
+
+#[tauri::command]
+pub fn toggle_resource_enabled(path: String) -> AppResult<String> {
+    storage::toggle_resource_enabled(&path)
+}
+
+#[tauri::command]
+pub fn delete_instance_resource(path: String) -> AppResult<()> {
+    storage::delete_resource(&path)
+}
+
+#[tauri::command]
+pub fn run_storage_gc(state: State<'_, AppState>) -> AppResult<GcReport> {
+    storage::run_garbage_collector(&state.paths)
+}
+
+// ─── Phase 4: Marketplace & Modpacks ──────────────────────────────────────────
+
+#[tauri::command]
+pub async fn marketplace_search(
+    state: State<'_, AppState>,
+    source: String,
+    query: String,
+    project_type: String,
+    mc_version: Option<String>,
+    loader: Option<String>,
+    sort: Option<String>,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    curseforge_api_key: Option<String>,
+) -> AppResult<MarketplaceSearchResponse> {
+    if source == "curseforge" {
+        marketplace::search_curseforge(
+            state.downloader.client(),
+            curseforge_api_key.as_deref().unwrap_or(""),
+            &query,
+            &project_type,
+            mc_version.as_deref(),
+            offset.unwrap_or(0),
+            limit.unwrap_or(20),
+        )
+        .await
+    } else {
+        marketplace::search_modrinth(
+            state.downloader.client(),
+            &query,
+            &project_type,
+            mc_version.as_deref(),
+            loader.as_deref(),
+            sort.as_deref(),
+            offset.unwrap_or(0),
+            limit.unwrap_or(20),
+        )
+        .await
+    }
+}
+
+#[tauri::command]
+pub async fn marketplace_get_versions(
+    state: State<'_, AppState>,
+    project_id: String,
+    mc_version: Option<String>,
+    loader: Option<String>,
+) -> AppResult<Vec<MarketplaceVersion>> {
+    marketplace::get_modrinth_versions(
+        state.downloader.client(),
+        &project_id,
+        mc_version.as_deref(),
+        loader.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn marketplace_install_project(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    project_id: String,
+    version_id: Option<String>,
+    kind: ResourceKind,
+) -> AppResult<Vec<String>> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
+        let _ = app.emit("task://progress", evt);
+    });
+    marketplace::install_modrinth_project(
+        &state.downloader,
+        &state.paths,
+        Path::new(&inst.dir_path),
+        &project_id,
+        version_id.as_deref(),
+        &inst.mc_version,
+        &inst.loader_type,
+        kind,
+        Some(cb),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn update_instance_mods(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<ModUpdateReport> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
+        let _ = app.emit("task://progress", evt);
+    });
+    marketplace::update_instance_mods_modrinth(
+        &state.downloader,
+        &state.paths,
+        Path::new(&inst.dir_path),
+        &inst.mc_version,
+        &inst.loader_type,
+        Some(cb),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn install_modpack_mrpack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mrpack_path: String,
+    name_override: Option<String>,
+) -> AppResult<Instance> {
+    let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
+        let _ = app.emit("task://progress", evt);
+    });
+    marketplace::install_mrpack(
+        &state.downloader,
+        &state.db,
+        &state.paths,
+        Path::new(&mrpack_path),
+        name_override,
+        Some(cb),
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn export_modpack_mrpack(
+    state: State<'_, AppState>,
+    instance_id: String,
+    dest_path: String,
+) -> AppResult<String> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    marketplace::export_instance_mrpack(&inst, Path::new(&dest_path))
+}
+
+// ─── Phase 5: Worlds, Servers, Screenshots, Configs & Diagnostics ─────────────
+
+#[tauri::command]
+pub fn list_instance_worlds(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<Vec<WorldInfo>> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::list_worlds(&dir)
+}
+
+#[tauri::command]
+pub fn backup_instance_world(
+    state: State<'_, AppState>,
+    instance_id: String,
+    folder_name: String,
+) -> AppResult<String> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::backup_world(&dir, &folder_name)
+}
+
+#[tauri::command]
+pub fn delete_instance_world(
+    state: State<'_, AppState>,
+    instance_id: String,
+    folder_name: String,
+) -> AppResult<()> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::delete_world(&dir, &folder_name)
+}
+
+#[tauri::command]
+pub fn list_instance_screenshots(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<Vec<ScreenshotInfo>> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::list_screenshots(&dir)
+}
+
+#[tauri::command]
+pub fn read_instance_options(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<BTreeMap<String, String>> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::read_options_txt(&dir)
+}
+
+#[tauri::command]
+pub fn write_instance_options(
+    state: State<'_, AppState>,
+    instance_id: String,
+    options: BTreeMap<String, String>,
+) -> AppResult<()> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::write_options_txt(&dir, options)
+}
+
+#[tauri::command]
+pub fn list_instance_configs(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<Vec<String>> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::list_config_files(&dir)
+}
+
+#[tauri::command]
+pub fn read_instance_config(
+    state: State<'_, AppState>,
+    instance_id: String,
+    rel_path: String,
+) -> AppResult<String> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::read_config_file(&dir, &rel_path)
+}
+
+#[tauri::command]
+pub fn write_instance_config(
+    state: State<'_, AppState>,
+    instance_id: String,
+    rel_path: String,
+    content: String,
+) -> AppResult<()> {
+    let dir = instances::instance_dir(&state.paths, &instance_id);
+    worlds::write_config_file(&dir, &rel_path, &content)
+}
+
+#[tauri::command]
+pub async fn ping_mc_server(address: String) -> ServerPingResult {
+    worlds::ping_minecraft_server(&address).await
+}
+
+#[tauri::command]
+pub fn analyze_crash_log(log_text: String) -> CrashAnalysis {
+    diagnostics::analyze_crash_log(&log_text)
+}
+
+#[tauri::command]
+pub async fn upload_log_to_mclogs(
+    state: State<'_, AppState>,
+    log_text: String,
+) -> AppResult<McLogsUploadResult> {
+    diagnostics::upload_to_mclogs(state.downloader.client(), &log_text).await
+}
+
+// ─── Phase 6: P2P LAN Discovery & Broadcast ───────────────────────────────────
+
+#[tauri::command]
+pub async fn discover_lan_worlds(timeout_ms: Option<u64>) -> AppResult<Vec<LanWorldAnnouncement>> {
+    p2p::discover_lan_worlds(timeout_ms.unwrap_or(2000)).await
+}
+
+#[tauri::command]
+pub async fn broadcast_lan_world(motd: String, port: u16) -> AppResult<()> {
+    p2p::broadcast_lan_world(&motd, port).await
 }

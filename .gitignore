@@ -4,7 +4,8 @@ node_modules/
 
 # Build outputs
 dist/
-src-tauri/target/
+**/target/
+release-assets/
 
 # IDE & OS
 .vscode/

@@ -18,6 +18,8 @@ export function CreateInstanceModal() {
   const [versionFilter, setVersionFilter] = useState<string>("release");
   const [versionSearch, setVersionSearch] = useState("");
   const [selectedVersion, setSelectedVersion] = useState<string>("");
+  const [loaderType, setLoaderType] = useState<string>("vanilla");
+  const [loaderVersion, setLoaderVersion] = useState<string>("");
   const [maxMemoryMb, setMaxMemoryMb] = useState<number>(4096);
 
   const manifestQuery = useQuery({
@@ -46,12 +48,26 @@ export function CreateInstanceModal() {
     enabled: open && Boolean(effectiveVersion),
   });
 
+  const loaderVersionsQuery = useQuery({
+    queryKey: ["loader-versions", loaderType, effectiveVersion],
+    queryFn: () => api.fetchLoaderVersions(loaderType, effectiveVersion),
+    enabled: open && Boolean(effectiveVersion) && loaderType !== "vanilla",
+  });
+
+  const effectiveLoaderVersion =
+    loaderType === "vanilla"
+      ? null
+      : loaderVersion || loaderVersionsQuery.data?.[0]?.version || null;
+
   const createMutation = useMutation({
     mutationFn: () =>
       api.createInstance({
-        name: name.trim() || `Minecraft ${effectiveVersion}`,
+        name:
+          name.trim() ||
+          `Minecraft ${effectiveVersion}${loaderType !== "vanilla" ? ` (${loaderType})` : ""}`,
         mcVersion: effectiveVersion,
-        loaderType: "vanilla",
+        loaderType,
+        loaderVersion: effectiveLoaderVersion,
         groupName: groupName.trim() || null,
         minMemoryMb: 512,
         maxMemoryMb,
@@ -214,6 +230,66 @@ export function CreateInstanceModal() {
                 })
               )}
             </div>
+          </div>
+
+          {/* Modloader selector */}
+          <div className="space-y-2">
+            <label className="block text-xs font-medium text-zinc-400">
+              Модлоадер
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { id: "vanilla", label: "Vanilla" },
+                { id: "fabric", label: "Fabric" },
+                { id: "quilt", label: "Quilt" },
+                { id: "forge", label: "Forge" },
+                { id: "neoforge", label: "NeoForge" },
+                { id: "liteloader", label: "LiteLoader" },
+              ].map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  onClick={() => {
+                    setLoaderType(l.id);
+                    setLoaderVersion("");
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition cursor-pointer ${
+                    loaderType === l.id
+                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                      : "border-zinc-800 bg-zinc-950 text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+
+            {loaderType !== "vanilla" && (
+              <div>
+                {loaderVersionsQuery.isLoading ? (
+                  <div className="text-xs text-zinc-500 flex items-center gap-1.5 py-1">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Загрузка версий {loaderType}...
+                  </div>
+                ) : (loaderVersionsQuery.data?.length ?? 0) === 0 ? (
+                  <div className="text-xs text-amber-400 py-1">
+                    Нет сборок {loaderType} для Minecraft {effectiveVersion}
+                  </div>
+                ) : (
+                  <select
+                    value={effectiveLoaderVersion ?? ""}
+                    onChange={(e) => setLoaderVersion(e.target.value)}
+                    className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
+                  >
+                    {(loaderVersionsQuery.data ?? []).slice(0, 40).map((lv) => (
+                      <option key={lv.version} value={lv.version}>
+                        {lv.version} {lv.stable ? "(stable)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Memory slider */}

@@ -292,12 +292,10 @@ pub async fn launch_instance(
         })
     };
 
-    // 1. Fetch & parse Mojang version JSON
-    let version_json: VersionJson =
+    // 1. Resolve Java runtime first (needed by Forge/NeoForge processors too)
+    let base_vanilla =
         versions::ensure_version_json(downloader.client(), &paths, &instance.mc_version).await?;
-
-    // 2. Resolve Java runtime (instance override -> global default -> auto-match -> auto-install Adoptium)
-    let required_java = versions::recommended_java_major(&version_json);
+    let required_java = versions::recommended_java_major(&base_vanilla);
     let java_path: PathBuf = if let Some(custom) = &instance.java_path {
         PathBuf::from(custom)
     } else if let Some(default_java) = &settings.default_java_path {
@@ -305,7 +303,6 @@ pub async fn launch_instance(
     } else if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
         PathBuf::from(found.path)
     } else {
-        // Re-scan system once before downloading
         let _ = java::detect_and_sync_java_runtimes(&db, &paths);
         if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
             PathBuf::from(found.path)
@@ -352,6 +349,47 @@ pub async fn launch_instance(
         format!("[Supex] Using Java: {}", java_path.display()),
     );
 
+    // 2. Ensure Vanilla client JAR exists before running Forge/NeoForge processors
+    let client_jar_path = paths
+        .versions_dir()
+        .join(&instance.mc_version)
+        .join(format!("{}.jar", instance.mc_version));
+    if let Some(client_dl) = base_vanilla
+        .downloads
+        .as_ref()
+        .and_then(|d| d.client.as_ref())
+    {
+        if instance.loader_type == "forge" || instance.loader_type == "neoforge" {
+            downloader
+                .download_single(
+                    &format!("client-jar-{}", instance_id),
+                    &format!("Minecraft {} — Клиент", instance.mc_version),
+                    "client",
+                    DownloadItem {
+                        url: client_dl.url.clone(),
+                        dest: client_jar_path.clone(),
+                        sha1: client_dl.sha1.clone(),
+                        sha256: None,
+                        size: client_dl.size,
+                    },
+                    Some(progress_cb.clone()),
+                )
+                .await?;
+        }
+    }
+
+    // 3. Resolve effective VersionJson (Vanilla or merged Fabric/Quilt/Forge/NeoForge/LiteLoader)
+    let version_json: VersionJson = versions::modloaders::resolve_effective_version(
+        &downloader,
+        &paths,
+        &instance.mc_version,
+        &instance.loader_type,
+        instance.loader_version.as_deref(),
+        Some(&java_path),
+        Some(progress_cb.clone()),
+    )
+    .await?;
+
     // 3. Build RuleContext & resolve libraries + client JAR
     let mut features = HashMap::new();
     let has_custom_res = instance.window_width.is_some() && instance.window_height.is_some();
@@ -363,11 +401,7 @@ pub async fn launch_instance(
 
     let mut download_queue: Vec<DownloadItem> = resolved_libs.downloads;
 
-    // Client JAR
-    let client_jar_path = paths
-        .versions_dir()
-        .join(&version_json.id)
-        .join(format!("{}.jar", version_json.id));
+    // Client JAR (uses base Vanilla MC version path)
     if let Some(client_dl) = version_json
         .downloads
         .as_ref()
@@ -479,7 +513,17 @@ pub async fn launch_instance(
     classpath_entries.push(client_jar_path);
     let classpath_str = build_classpath_string(&classpath_entries);
 
-    // 8. Assemble JVM + Game arguments with placeholders
+    // 8. Resolve live launch credentials (auto-refreshes Microsoft / prepares Authlib-Injector)
+    let launch_auth = auth::resolve_launch_credentials(
+        &db,
+        &downloader,
+        &paths,
+        &account,
+        Some(progress_cb.clone()),
+    )
+    .await?;
+
+    // 9. Assemble JVM + Game arguments with placeholders
     let min_mem = instance
         .min_memory_mb
         .unwrap_or(settings.default_min_memory_mb)
@@ -489,19 +533,18 @@ pub async fn launch_instance(
         .unwrap_or(settings.default_max_memory_mb)
         .max(min_mem);
 
-    let uuid_nodash = account.uuid.replace('-', "");
     let mut vars: HashMap<&str, String> = HashMap::new();
-    vars.insert("auth_player_name", account.username.clone());
+    vars.insert("auth_player_name", launch_auth.username.clone());
     vars.insert("version_name", version_json.id.clone());
     vars.insert("game_directory", inst_dir.to_string_lossy().to_string());
     vars.insert("assets_root", paths.assets_dir().to_string_lossy().to_string());
     vars.insert("game_assets", game_assets_dir.to_string_lossy().to_string());
     vars.insert("assets_index_name", asset_index_id);
-    vars.insert("auth_uuid", uuid_nodash);
-    vars.insert("auth_access_token", "0".to_string()); // Offline mode token placeholder
+    vars.insert("auth_uuid", launch_auth.uuid_nodash.clone());
+    vars.insert("auth_access_token", launch_auth.access_token.clone());
     vars.insert("clientid", "0".to_string());
-    vars.insert("auth_xuid", "0".to_string());
-    vars.insert("user_type", "legacy".to_string());
+    vars.insert("auth_xuid", launch_auth.xuid.clone());
+    vars.insert("user_type", launch_auth.user_type.clone());
     vars.insert("user_properties", "{}".to_string());
     vars.insert(
         "version_type",
@@ -530,10 +573,11 @@ pub async fn launch_instance(
     }
 
     let mut final_args: Vec<String> = Vec::new();
-    // Memory & Log4Shell protection
+    // Memory, Log4Shell protection & Authlib-Injector (if Yggdrasil)
     final_args.push(format!("-Xms{}M", min_mem));
     final_args.push(format!("-Xmx{}M", max_mem));
     final_args.push("-Dlog4j2.formatMsgNoLookups=true".to_string());
+    final_args.extend(launch_auth.extra_jvm_args);
 
     // Custom JVM args (global + instance)
     for a in &settings.default_jvm_args {

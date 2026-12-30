@@ -1,10 +1,19 @@
+pub mod microsoft;
+pub mod secrets;
+pub mod yggdrasil;
+
 use chrono::Utc;
 use md5::{Digest, Md5};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::auth::microsoft::MicrosoftAuthResult;
+use crate::auth::secrets::StoredTokens;
+use crate::auth::yggdrasil::YggdrasilProfile;
+use crate::config::LauncherPaths;
 use crate::db::Database;
+use crate::downloader::{Downloader, ProgressCallback};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -265,6 +274,7 @@ pub fn set_active_account(db: &Database, id: &str) -> AppResult<Account> {
 }
 
 pub fn delete_account(db: &Database, id: &str) -> AppResult<()> {
+    let _ = secrets::delete_tokens(id);
     db.with_conn(|conn| {
         let was_active: i64 = conn
             .query_row(
@@ -297,6 +307,264 @@ pub fn delete_account(db: &Database, id: &str) -> AppResult<()> {
         }
         Ok(())
     })
+}
+
+/// Inserts or updates a Microsoft account in SQLite and stores its tokens in the OS Keychain.
+pub fn upsert_microsoft_account(
+    db: &Database,
+    auth: &MicrosoftAuthResult,
+) -> AppResult<Account> {
+    let norm_uuid = normalize_uuid(&auth.profile.id)?;
+    let active_skin = auth
+        .profile
+        .skins
+        .iter()
+        .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"))
+        .or_else(|| auth.profile.skins.first());
+    let skin_url = active_skin.map(|s| s.url.clone());
+    let skin_model = active_skin
+        .map(|s| {
+            if s.variant.eq_ignore_ascii_case("SLIM") {
+                "slim".to_string()
+            } else {
+                "classic".to_string()
+            }
+        })
+        .unwrap_or_else(|| "classic".to_string());
+    let cape_url = auth
+        .profile
+        .capes
+        .iter()
+        .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"))
+        .map(|c| c.url.clone());
+
+    let now = Utc::now().timestamp();
+
+    let account_id: String = db.with_conn(|conn| {
+        let existing_id: Option<String> = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE account_type = 'microsoft' AND uuid = ?1",
+                params![norm_uuid],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some(id) = existing_id {
+            conn.execute("UPDATE accounts SET is_active = 0", [])?;
+            conn.execute(
+                "UPDATE accounts SET username = ?1, skin_url = ?2, skin_model = ?3, cape_url = ?4, is_active = 1, last_used_at = ?5 WHERE id = ?6",
+                params![auth.profile.name, skin_url, skin_model, cape_url, now, id],
+            )?;
+            Ok(id)
+        } else {
+            let id = Uuid::new_v4().to_string();
+            conn.execute("UPDATE accounts SET is_active = 0", [])?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, account_type, username, uuid, yggdrasil_url, skin_url, skin_model,
+                    cape_url, is_active, created_at, last_used_at
+                 ) VALUES (?1, 'microsoft', ?2, ?3, NULL, ?4, ?5, ?6, 1, ?7, ?7)",
+                params![id, auth.profile.name, norm_uuid, skin_url, skin_model, cape_url, now],
+            )?;
+            Ok(id)
+        }
+    })?;
+
+    secrets::save_tokens(&account_id, &auth.tokens)?;
+    get_account(db, &account_id)?
+        .ok_or_else(|| AppError::NotFound("Account not found after upsert".into()))
+}
+
+/// Inserts or updates a Yggdrasil account in SQLite and stores its tokens in the OS Keychain.
+pub fn upsert_yggdrasil_account(
+    db: &Database,
+    api_url: &str,
+    profile: &YggdrasilProfile,
+    access_token: String,
+    client_token: String,
+) -> AppResult<Account> {
+    let norm_uuid = normalize_uuid(&profile.id)?;
+    let now = Utc::now().timestamp();
+
+    let account_id: String = db.with_conn(|conn| {
+        let existing_id: Option<String> = conn
+            .query_row(
+                "SELECT id FROM accounts WHERE account_type = 'yggdrasil' AND uuid = ?1 AND yggdrasil_url = ?2",
+                params![norm_uuid, api_url],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if let Some(id) = existing_id {
+            conn.execute("UPDATE accounts SET is_active = 0", [])?;
+            conn.execute(
+                "UPDATE accounts SET username = ?1, is_active = 1, last_used_at = ?2 WHERE id = ?3",
+                params![profile.name, now, id],
+            )?;
+            Ok(id)
+        } else {
+            let id = Uuid::new_v4().to_string();
+            conn.execute("UPDATE accounts SET is_active = 0", [])?;
+            conn.execute(
+                "INSERT INTO accounts (
+                    id, account_type, username, uuid, yggdrasil_url, skin_url, skin_model,
+                    cape_url, is_active, created_at, last_used_at
+                 ) VALUES (?1, 'yggdrasil', ?2, ?3, ?4, NULL, 'classic', NULL, 1, ?5, ?5)",
+                params![id, profile.name, norm_uuid, api_url, now],
+            )?;
+            Ok(id)
+        }
+    })?;
+
+    secrets::save_tokens(
+        &account_id,
+        &StoredTokens {
+            access_token,
+            refresh_token: None,
+            expires_at: None,
+            xuid: None,
+            client_token: Some(client_token),
+        },
+    )?;
+
+    get_account(db, &account_id)?
+        .ok_or_else(|| AppError::NotFound("Yggdrasil account not found after upsert".into()))
+}
+
+pub fn update_account_skin_fields(
+    db: &Database,
+    account_id: &str,
+    skin_url: Option<&str>,
+    skin_model: &str,
+    cape_url: Option<&str>,
+) -> AppResult<Account> {
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE accounts SET skin_url = ?1, skin_model = ?2, cape_url = ?3 WHERE id = ?4",
+            params![skin_url, skin_model, cape_url, account_id],
+        )?;
+        Ok(())
+    })?;
+    get_account(db, account_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Account {} not found", account_id)))
+}
+
+#[derive(Debug, Clone)]
+pub struct LaunchAuth {
+    pub username: String,
+    pub uuid_nodash: String,
+    pub access_token: String,
+    pub user_type: String,
+    pub xuid: String,
+    pub extra_jvm_args: Vec<String>,
+}
+
+/// Ensures valid launch credentials (auto-refreshes Microsoft tokens & prepares Authlib-Injector for Yggdrasil).
+pub async fn resolve_launch_credentials(
+    db: &Database,
+    downloader: &Downloader,
+    paths: &LauncherPaths,
+    account: &Account,
+    on_progress: Option<ProgressCallback>,
+) -> AppResult<LaunchAuth> {
+    match account.account_type {
+        AccountType::Offline => Ok(LaunchAuth {
+            username: account.username.clone(),
+            uuid_nodash: account.uuid.replace('-', ""),
+            access_token: "0".to_string(),
+            user_type: "legacy".to_string(),
+            xuid: "0".to_string(),
+            extra_jvm_args: Vec::new(),
+        }),
+        AccountType::Microsoft => {
+            let mut tokens = secrets::load_tokens(&account.id)?.ok_or_else(|| {
+                AppError::Validation(
+                    "Токены Microsoft не найдены в системном хранилище. Войдите в аккаунт заново."
+                        .into(),
+                )
+            })?;
+
+            let now = Utc::now().timestamp();
+            let expired = tokens.expires_at.map(|exp| now >= exp - 300).unwrap_or(true);
+            let mut username = account.username.clone();
+            let mut uuid = account.uuid.clone();
+
+            if expired {
+                let refresh = tokens.refresh_token.as_deref().ok_or_else(|| {
+                    AppError::Validation(
+                        "Токен Microsoft истёк. Пожалуйста, выполните вход заново.".into(),
+                    )
+                })?;
+                let refreshed =
+                    microsoft::refresh_microsoft_session(downloader.client(), refresh).await?;
+                let updated = upsert_microsoft_account(db, &refreshed)?;
+                username = updated.username;
+                uuid = updated.uuid;
+                tokens = refreshed.tokens;
+            }
+
+            Ok(LaunchAuth {
+                username,
+                uuid_nodash: uuid.replace('-', ""),
+                access_token: tokens.access_token,
+                user_type: "msa".to_string(),
+                xuid: tokens.xuid.unwrap_or_else(|| "0".to_string()),
+                extra_jvm_args: Vec::new(),
+            })
+        }
+        AccountType::Yggdrasil => {
+            let api_url = account.yggdrasil_url.as_deref().ok_or_else(|| {
+                AppError::Validation("Yggdrasil API URL missing for account".into())
+            })?;
+            let tokens = secrets::load_tokens(&account.id)?.ok_or_else(|| {
+                AppError::Validation(
+                    "Токены Yggdrasil не найдены. Войдите в аккаунт заново.".into(),
+                )
+            })?;
+
+            let jar_path =
+                yggdrasil::ensure_authlib_injector(downloader, paths, on_progress).await?;
+            let mut extra = vec![format!("-javaagent:{}={}", jar_path.display(), api_url)];
+            if let Ok(prefetched) =
+                yggdrasil::prefetch_server_metadata(downloader.client(), api_url).await
+            {
+                extra.push(format!(
+                    "-Dauthlibinjector.yggdrasil.prefetched={}",
+                    prefetched
+                ));
+            }
+
+            Ok(LaunchAuth {
+                username: account.username.clone(),
+                uuid_nodash: account.uuid.replace('-', ""),
+                access_token: tokens.access_token,
+                user_type: "mojang".to_string(),
+                xuid: "0".to_string(),
+                extra_jvm_args: extra,
+            })
+        }
+    }
+}
+
+/// Returns a fresh Microsoft access token for profile/skin/cape API operations.
+pub async fn get_valid_microsoft_token(
+    db: &Database,
+    client: &reqwest::Client,
+    account_id: &str,
+) -> AppResult<String> {
+    let mut tokens = secrets::load_tokens(account_id)?.ok_or_else(|| {
+        AppError::Validation("Токены Microsoft не найдены. Войдите заново.".into())
+    })?;
+    let now = Utc::now().timestamp();
+    if tokens.expires_at.map(|exp| now >= exp - 300).unwrap_or(true) {
+        let refresh = tokens.refresh_token.as_deref().ok_or_else(|| {
+            AppError::Validation("Токен Microsoft истёк. Войдите заново.".into())
+        })?;
+        let refreshed = microsoft::refresh_microsoft_session(client, refresh).await?;
+        let _ = upsert_microsoft_account(db, &refreshed)?;
+        tokens = refreshed.tokens;
+    }
+    Ok(tokens.access_token)
 }
 
 #[cfg(test)]

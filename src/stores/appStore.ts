@@ -5,14 +5,31 @@ import type {
   TaskProgressEvent,
 } from "../lib/types";
 
-export type PageId = "instances" | "instance-detail" | "accounts" | "settings";
+export type PageId =
+  | "instances"
+  | "instance-detail"
+  | "marketplace"
+  | "lan"
+  | "accounts"
+  | "settings";
+
+export type DetailTabId =
+  | "overview"
+  | "mods"
+  | "resourcepacks"
+  | "shaderpacks"
+  | "worlds"
+  | "screenshots"
+  | "configs"
+  | "console"
+  | "settings";
 
 const MAX_LOGS_PER_INSTANCE = 8000;
 
 interface AppStore {
   page: PageId;
   selectedInstanceId: string | null;
-  detailTab: "overview" | "console" | "settings";
+  detailTab: DetailTabId;
   createModalOpen: boolean;
   locale: "ru" | "en";
   tasks: Record<string, TaskProgressEvent>;
@@ -21,8 +38,8 @@ interface AppStore {
   toast: { type: "error" | "success" | "info"; text: string } | null;
 
   setPage: (page: PageId) => void;
-  openInstance: (id: string, tab?: "overview" | "console" | "settings") => void;
-  setDetailTab: (tab: "overview" | "console" | "settings") => void;
+  openInstance: (id: string, tab?: DetailTabId) => void;
+  setDetailTab: (tab: DetailTabId) => void;
   setCreateModalOpen: (open: boolean) => void;
   setLocale: (locale: "ru" | "en") => void;
   upsertTask: (evt: TaskProgressEvent) => void;

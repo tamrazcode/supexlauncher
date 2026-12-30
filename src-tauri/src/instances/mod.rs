@@ -68,6 +68,8 @@ pub struct UpdateInstanceRequest {
     pub group_name: Option<String>,
     pub description: Option<String>,
     pub mc_version: Option<String>,
+    pub loader_type: Option<String>,
+    pub loader_version: Option<String>,
     pub java_path: Option<String>,
     pub clear_java_path: Option<bool>,
     pub min_memory_mb: Option<u32>,
@@ -288,6 +290,18 @@ pub fn update_instance(
             inst.mc_version = mc_ver.trim().to_string();
         }
     }
+    if let Some(lt) = req.loader_type {
+        if !lt.trim().is_empty() {
+            inst.loader_type = lt.trim().to_lowercase();
+        }
+    }
+    if let Some(lv) = req.loader_version {
+        inst.loader_version = if lv.trim().is_empty() {
+            None
+        } else {
+            Some(lv.trim().to_string())
+        };
+    }
     if req.clear_java_path == Some(true) {
         inst.java_path = None;
     } else if let Some(jp) = req.java_path {
@@ -328,14 +342,17 @@ pub fn update_instance(
         conn.execute(
             "UPDATE instances SET
                 name = ?1, group_name = ?2, description = ?3, mc_version = ?4,
-                java_path = ?5, min_memory_mb = ?6, max_memory_mb = ?7, jvm_args = ?8,
-                window_width = ?9, window_height = ?10, fullscreen = ?11, account_id = ?12
-             WHERE id = ?13",
+                loader_type = ?5, loader_version = ?6,
+                java_path = ?7, min_memory_mb = ?8, max_memory_mb = ?9, jvm_args = ?10,
+                window_width = ?11, window_height = ?12, fullscreen = ?13, account_id = ?14
+             WHERE id = ?15",
             params![
                 inst.name,
                 inst.group_name,
                 inst.description,
                 inst.mc_version,
+                inst.loader_type,
+                inst.loader_version,
                 inst.java_path,
                 inst.min_memory_mb,
                 inst.max_memory_mb,
@@ -460,6 +477,8 @@ mod tests {
                 group_name: None,
                 description: None,
                 mc_version: None,
+                loader_type: None,
+                loader_version: None,
                 java_path: None,
                 clear_java_path: None,
                 min_memory_mb: None,

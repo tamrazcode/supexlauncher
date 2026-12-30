@@ -5,6 +5,8 @@ import { useAppStore } from "./stores/appStore";
 import { AppShell } from "./layouts/AppShell";
 import { InstancesPage } from "./pages/InstancesPage";
 import { InstanceDetailPage } from "./pages/InstanceDetailPage";
+import { MarketplacePage } from "./pages/MarketplacePage";
+import { LanMultiplayerPage } from "./pages/LanMultiplayerPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { CreateInstanceModal } from "./components/CreateInstanceModal";
@@ -82,6 +84,8 @@ export function App() {
     <AppShell>
       {page === "instances" && <InstancesPage />}
       {page === "instance-detail" && <InstanceDetailPage />}
+      {page === "marketplace" && <MarketplacePage />}
+      {page === "lan" && <LanMultiplayerPage />}
       {page === "accounts" && <AccountsPage />}
       {page === "settings" && <SettingsPage />}
       <CreateInstanceModal />

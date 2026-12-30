@@ -2,13 +2,18 @@ pub mod auth;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod diagnostics;
 pub mod downloader;
 pub mod error;
 pub mod instances;
 pub mod java;
 pub mod launcher;
+pub mod marketplace;
+pub mod p2p;
+pub mod storage;
 pub mod updater;
 pub mod versions;
+pub mod worlds;
 
 use config::LauncherPaths;
 use db::Database;
@@ -62,6 +67,14 @@ pub fn run() {
             commands::create_offline_account,
             commands::set_active_account,
             commands::delete_account,
+            commands::ms_start_device_code,
+            commands::ms_poll_device_code,
+            commands::yggdrasil_login,
+            commands::yggdrasil_save_profile,
+            commands::get_microsoft_profile_details,
+            commands::upload_microsoft_skin,
+            commands::set_microsoft_cape,
+            commands::set_offline_skin,
             commands::fetch_mc_versions,
             commands::list_java_runtimes,
             commands::detect_java_runtimes,
@@ -80,6 +93,32 @@ pub fn run() {
             commands::install_update,
             commands::get_onboarding_completed,
             commands::set_onboarding_completed,
+            commands::fetch_loader_versions,
+            commands::list_instance_resources,
+            commands::import_instance_resource,
+            commands::toggle_resource_enabled,
+            commands::delete_instance_resource,
+            commands::run_storage_gc,
+            commands::marketplace_search,
+            commands::marketplace_get_versions,
+            commands::marketplace_install_project,
+            commands::update_instance_mods,
+            commands::install_modpack_mrpack,
+            commands::export_modpack_mrpack,
+            commands::list_instance_worlds,
+            commands::backup_instance_world,
+            commands::delete_instance_world,
+            commands::list_instance_screenshots,
+            commands::read_instance_options,
+            commands::write_instance_options,
+            commands::list_instance_configs,
+            commands::read_instance_config,
+            commands::write_instance_config,
+            commands::ping_mc_server,
+            commands::analyze_crash_log,
+            commands::upload_log_to_mclogs,
+            commands::discover_lan_worlds,
+            commands::broadcast_lan_world,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Supex");

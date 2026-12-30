@@ -1,0 +1,507 @@
+use std::collections::HashSet;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use zip::ZipArchive;
+
+use crate::config::LauncherPaths;
+use crate::error::{AppError, AppResult};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ResourceKind {
+    Mod,
+    Resourcepack,
+    Shaderpack,
+    Datapack,
+}
+
+impl ResourceKind {
+    pub fn folder_name(&self) -> &'static str {
+        match self {
+            ResourceKind::Mod => "mods",
+            ResourceKind::Resourcepack => "resourcepacks",
+            ResourceKind::Shaderpack => "shaderpacks",
+            ResourceKind::Datapack => "datapacks",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledResource {
+    pub file_name: String,
+    pub path: String,
+    pub kind: ResourceKind,
+    pub enabled: bool,
+    pub size_bytes: u64,
+    pub sha1: String,
+    pub mod_id: Option<String>,
+    pub name: String,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub loader: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GcReport {
+    pub removed_files: usize,
+    pub freed_bytes: u64,
+}
+
+#[derive(Debug, Default)]
+pub struct ParsedModMetadata {
+    pub detected_kind: Option<ResourceKind>,
+    pub mod_id: Option<String>,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub description: Option<String>,
+    pub loader: Option<String>,
+}
+
+pub fn resources_pool_dir(paths: &LauncherPaths) -> PathBuf {
+    paths.root.join("resources")
+}
+
+pub fn cas_object_path(paths: &LauncherPaths, sha1: &str) -> PathBuf {
+    let prefix = &sha1[0..2.min(sha1.len())];
+    resources_pool_dir(paths).join(prefix).join(sha1)
+}
+
+pub fn compute_file_sha1(path: &Path) -> AppResult<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha1::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hex::encode(hasher.finalize()))
+}
+
+/// Links `src` into `dst` using a hardlink (zero extra disk space), falling back to copy if cross-device.
+pub fn hardlink_or_copy(src: &Path, dst: &Path) -> AppResult<()> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    if dst.exists() {
+        let _ = fs::remove_file(dst);
+    }
+    if fs::hard_link(src, dst).is_err() {
+        fs::copy(src, dst)?;
+    }
+    Ok(())
+}
+
+/// Stores a file into the global CAS pool (`<DataRoot>/resources/<hh>/<sha1>`) and returns `(sha1, pool_path)`.
+pub fn store_in_cas(paths: &LauncherPaths, src_file: &Path) -> AppResult<(String, PathBuf)> {
+    let sha1 = compute_file_sha1(src_file)?;
+    let pool_path = cas_object_path(paths, &sha1);
+    if !pool_path.is_file() {
+        if let Some(parent) = pool_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::copy(src_file, &pool_path)?;
+    }
+    Ok((sha1, pool_path))
+}
+
+/// Inspects a `.jar` / `.zip` archive to extract mod/resourcepack/shaderpack metadata cleanly.
+pub fn parse_archive_metadata(path: &Path) -> ParsedModMetadata {
+    let mut meta = ParsedModMetadata::default();
+    let Ok(file) = File::open(path) else {
+        return meta;
+    };
+    let Ok(mut archive) = ZipArchive::new(file) else {
+        return meta;
+    };
+
+    // 1. Fabric (`fabric.mod.json`)
+    if let Ok(mut entry) = archive.by_name("fabric.mod.json") {
+        let mut s = String::new();
+        if entry.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                meta.detected_kind = Some(ResourceKind::Mod);
+                meta.loader = Some("fabric".to_string());
+                meta.mod_id = v.get("id").and_then(|x| x.as_str()).map(String::from);
+                meta.name = v.get("name").and_then(|x| x.as_str()).map(String::from);
+                meta.version = v.get("version").and_then(|x| x.as_str()).map(String::from);
+                meta.description = v
+                    .get("description")
+                    .and_then(|x| x.as_str())
+                    .map(String::from);
+                return meta;
+            }
+        }
+    }
+
+    // 2. Quilt (`quilt.mod.json`)
+    if let Ok(mut entry) = archive.by_name("quilt.mod.json") {
+        let mut s = String::new();
+        if entry.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                meta.detected_kind = Some(ResourceKind::Mod);
+                meta.loader = Some("quilt".to_string());
+                if let Some(ql) = v.get("quilt_loader") {
+                    meta.mod_id = ql.get("id").and_then(|x| x.as_str()).map(String::from);
+                    meta.version = ql.get("version").and_then(|x| x.as_str()).map(String::from);
+                    if let Some(m) = ql.get("metadata") {
+                        meta.name = m.get("name").and_then(|x| x.as_str()).map(String::from);
+                        meta.description = m
+                            .get("description")
+                            .and_then(|x| x.as_str())
+                            .map(String::from);
+                    }
+                }
+                return meta;
+            }
+        }
+    }
+
+    // 3. NeoForge / Forge (`META-INF/neoforge.mods.toml` or `META-INF/mods.toml`)
+    for (toml_name, loader_name) in [
+        ("META-INF/neoforge.mods.toml", "neoforge"),
+        ("META-INF/mods.toml", "forge"),
+    ] {
+        if let Ok(mut entry) = archive.by_name(toml_name) {
+            let mut s = String::new();
+            if entry.read_to_string(&mut s).is_ok() {
+                meta.detected_kind = Some(ResourceKind::Mod);
+                meta.loader = Some(loader_name.to_string());
+                meta.mod_id = extract_toml_field(&s, "modId");
+                meta.name = extract_toml_field(&s, "displayName");
+                meta.version = extract_toml_field(&s, "version");
+                return meta;
+            }
+        }
+    }
+
+    // 4. Legacy Forge (`mcmod.info`)
+    if let Ok(mut entry) = archive.by_name("mcmod.info") {
+        let mut s = String::new();
+        if entry.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                let first = v
+                    .as_array()
+                    .and_then(|a| a.first())
+                    .or_else(|| v.get("modList").and_then(|a| a.as_array()).and_then(|a| a.first()));
+                if let Some(obj) = first {
+                    meta.detected_kind = Some(ResourceKind::Mod);
+                    meta.loader = Some("forge".to_string());
+                    meta.mod_id = obj.get("modid").and_then(|x| x.as_str()).map(String::from);
+                    meta.name = obj.get("name").and_then(|x| x.as_str()).map(String::from);
+                    meta.version = obj.get("version").and_then(|x| x.as_str()).map(String::from);
+                    meta.description = obj
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .map(String::from);
+                    return meta;
+                }
+            }
+        }
+    }
+
+    // 5. Shaderpack (`shaders/` folder inside zip)
+    for i in 0..archive.len().min(64) {
+        if let Ok(entry) = archive.by_index(i) {
+            if entry.name().starts_with("shaders/") {
+                meta.detected_kind = Some(ResourceKind::Shaderpack);
+                return meta;
+            }
+        }
+    }
+
+    // 6. Resourcepack / Datapack (`pack.mcmeta`)
+    if let Ok(mut entry) = archive.by_name("pack.mcmeta") {
+        let mut s = String::new();
+        if entry.read_to_string(&mut s).is_ok() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+                meta.detected_kind = Some(ResourceKind::Resourcepack);
+                meta.description = v
+                    .get("pack")
+                    .and_then(|p| p.get("description"))
+                    .and_then(|d| d.as_str())
+                    .map(String::from);
+                return meta;
+            }
+        }
+    }
+
+    meta
+}
+
+fn extract_toml_field(content: &str, key: &str) -> Option<String> {
+    for line in content.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix(key) {
+            let rest = rest.trim_start();
+            if let Some(val_part) = rest.strip_prefix('=') {
+                let val = val_part.trim().trim_matches('"').trim_matches('\'');
+                if !val.is_empty() && !val.starts_with("${") {
+                    return Some(val.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Imports a file into global CAS and hardlinks it into the appropriate folder of an instance.
+pub fn import_resource_to_instance(
+    paths: &LauncherPaths,
+    instance_dir: &Path,
+    src_file: &Path,
+    kind_override: Option<ResourceKind>,
+) -> AppResult<InstalledResource> {
+    if !src_file.is_file() {
+        return Err(AppError::NotFound(format!(
+            "Source file not found: {}",
+            src_file.display()
+        )));
+    }
+
+    let meta = parse_archive_metadata(src_file);
+    let kind = kind_override
+        .or(meta.detected_kind)
+        .unwrap_or_else(|| {
+            let lower = src_file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default();
+            if lower.ends_with(".jar") {
+                ResourceKind::Mod
+            } else {
+                ResourceKind::Resourcepack
+            }
+        });
+
+    let (sha1, pool_path) = store_in_cas(paths, src_file)?;
+    let file_name = src_file
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .ok_or_else(|| AppError::Validation("Invalid file name".into()))?;
+    let target = instance_dir.join(kind.folder_name()).join(&file_name);
+    hardlink_or_copy(&pool_path, &target)?;
+
+    let size_bytes = fs::metadata(&target)?.len();
+    Ok(InstalledResource {
+        name: meta.name.unwrap_or_else(|| file_name.clone()),
+        file_name,
+        path: target.to_string_lossy().to_string(),
+        kind,
+        enabled: true,
+        size_bytes,
+        sha1,
+        mod_id: meta.mod_id,
+        version: meta.version,
+        description: meta.description,
+        loader: meta.loader,
+    })
+}
+
+/// Lists all installed resources of `kind` inside an instance directory.
+pub fn list_instance_resources(
+    instance_dir: &Path,
+    kind: ResourceKind,
+) -> AppResult<Vec<InstalledResource>> {
+    let dir = instance_dir.join(kind.folder_name());
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+
+    let mut out = Vec::new();
+    for entry in fs::read_dir(&dir)?.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name().to_string_lossy().to_string();
+        let lower = file_name.to_lowercase();
+        let enabled = !lower.ends_with(".disabled");
+        let base_lower = lower.strip_suffix(".disabled").unwrap_or(&lower);
+        if !base_lower.ends_with(".jar") && !base_lower.ends_with(".zip") {
+            continue;
+        }
+
+        let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
+        let sha1 = compute_file_sha1(&path).unwrap_or_default();
+        let parsed = parse_archive_metadata(&path);
+
+        out.push(InstalledResource {
+            name: parsed.name.unwrap_or_else(|| {
+                file_name
+                    .strip_suffix(".disabled")
+                    .unwrap_or(&file_name)
+                    .to_string()
+            }),
+            file_name,
+            path: path.to_string_lossy().to_string(),
+            kind: kind.clone(),
+            enabled,
+            size_bytes,
+            sha1,
+            mod_id: parsed.mod_id,
+            version: parsed.version,
+            description: parsed.description,
+            loader: parsed.loader,
+        });
+    }
+
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(out)
+}
+
+/// Toggles `.jar` <-> `.jar.disabled` (or `.zip` <-> `.zip.disabled`).
+pub fn toggle_resource_enabled(path_str: &str) -> AppResult<String> {
+    let path = PathBuf::from(path_str);
+    if !path.is_file() {
+        return Err(AppError::NotFound(format!("Resource not found: {}", path_str)));
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .ok_or_else(|| AppError::Validation("Invalid resource path".into()))?;
+
+    let next_name = if let Some(stripped) = name.strip_suffix(".disabled") {
+        stripped.to_string()
+    } else {
+        format!("{}.disabled", name)
+    };
+    let next_path = path.with_file_name(next_name);
+    fs::rename(&path, &next_path)?;
+    Ok(next_path.to_string_lossy().to_string())
+}
+
+pub fn delete_resource(path_str: &str) -> AppResult<()> {
+    let path = Path::new(path_str);
+    if path.is_file() {
+        fs::remove_file(path)?;
+    }
+    Ok(())
+}
+
+/// Garbage collector: deletes files from `<DataRoot>/resources/` that are not referenced by any instance.
+pub fn run_garbage_collector(paths: &LauncherPaths) -> AppResult<GcReport> {
+    let pool = resources_pool_dir(paths);
+    if !pool.is_dir() {
+        return Ok(GcReport {
+            removed_files: 0,
+            freed_bytes: 0,
+        });
+    }
+
+    // Collect SHA-1 hashes of all files referenced across all instances
+    let mut active_hashes: HashSet<String> = HashSet::new();
+    if let Ok(inst_entries) = fs::read_dir(paths.instances_dir()) {
+        for inst in inst_entries.flatten() {
+            let inst_path = inst.path();
+            if !inst_path.is_dir() {
+                continue;
+            }
+            for sub in ["mods", "resourcepacks", "shaderpacks"] {
+                let dir = inst_path.join(sub);
+                if let Ok(files) = fs::read_dir(dir) {
+                    for f in files.flatten() {
+                        if f.path().is_file() {
+                            if let Ok(h) = compute_file_sha1(&f.path()) {
+                                active_hashes.insert(h);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut removed_files = 0usize;
+    let mut freed_bytes = 0u64;
+
+    for prefix_dir in fs::read_dir(&pool)?.flatten() {
+        if !prefix_dir.path().is_dir() {
+            continue;
+        }
+        for obj in fs::read_dir(prefix_dir.path())?.flatten() {
+            let p = obj.path();
+            if !p.is_file() {
+                continue;
+            }
+            let hash_name = obj.file_name().to_string_lossy().to_string();
+            if !active_hashes.contains(&hash_name) {
+                let sz = obj.metadata().map(|m| m.len()).unwrap_or(0);
+                if fs::remove_file(&p).is_ok() {
+                    removed_files += 1;
+                    freed_bytes += sz;
+                }
+            }
+        }
+    }
+
+    Ok(GcReport {
+        removed_files,
+        freed_bytes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use tempfile::tempdir;
+
+    #[test]
+    fn cas_hardlinks_and_gc_work_end_to_end() {
+        let dir = tempdir().unwrap();
+        let paths = LauncherPaths::from_root(dir.path().to_path_buf()).unwrap();
+        let inst_a = paths.instances_dir().join("inst-a");
+        let inst_b = paths.instances_dir().join("inst-b");
+        fs::create_dir_all(inst_a.join("mods")).unwrap();
+        fs::create_dir_all(inst_b.join("mods")).unwrap();
+
+        // Create a dummy Fabric mod JAR
+        let src_jar = dir.path().join("sodium.jar");
+        {
+            let file = File::create(&src_jar).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+            zip.start_file("fabric.mod.json", opts).unwrap();
+            zip.write_all(
+                br#"{"id":"sodium","name":"Sodium","version":"0.6.0","description":"Fast renderer"}"#,
+            )
+            .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let res_a = import_resource_to_instance(&paths, &inst_a, &src_jar, None).unwrap();
+        let res_b = import_resource_to_instance(&paths, &inst_b, &src_jar, None).unwrap();
+        assert_eq!(res_a.mod_id.as_deref(), Some("sodium"));
+        assert_eq!(res_a.name, "Sodium");
+        assert_eq!(res_a.sha1, res_b.sha1);
+
+        // Toggle disable -> enable
+        let disabled = toggle_resource_enabled(&res_a.path).unwrap();
+        assert!(disabled.ends_with(".disabled"));
+        let enabled = toggle_resource_enabled(&disabled).unwrap();
+        assert!(!enabled.ends_with(".disabled"));
+
+        // GC should remove nothing while referenced
+        let gc1 = run_garbage_collector(&paths).unwrap();
+        assert_eq!(gc1.removed_files, 0);
+
+        // Remove from both instances -> GC frees CAS entry
+        delete_resource(&enabled).unwrap();
+        delete_resource(&res_b.path).unwrap();
+        let gc2 = run_garbage_collector(&paths).unwrap();
+        assert_eq!(gc2.removed_files, 1);
+        assert!(gc2.freed_bytes > 0);
+    }
+}
