@@ -398,27 +398,27 @@ export function InstanceDetailPage() {
         <div className="flex items-center gap-2.5">
           <button
             onClick={() => api.openPathInExplorer(inst.dirPath)}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white text-xs font-medium transition cursor-pointer"
+            className="group inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/[0.08] hover:text-white text-xs font-medium transition cursor-pointer"
           >
-            <FolderOpen className="w-3.5 h-3.5" />
+            <FolderOpen className="w-3.5 h-3.5 icon-bounce-hover" />
             {t.instances.openFolder}
           </button>
 
           {busy ? (
             <button
               onClick={handleKill}
-              className="inline-flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 text-sm font-semibold transition cursor-pointer"
+              className="group inline-flex items-center gap-2 px-5 py-2 rounded-full bg-red-500/15 border border-red-500/40 text-red-300 hover:bg-red-500/25 text-sm font-semibold transition cursor-pointer"
             >
-              <Square className="w-3.5 h-3.5 fill-current" />
+              <Square className="w-3.5 h-3.5 fill-current icon-pulse-hover" />
               {t.instances.stop}
             </button>
           ) : (
             <div className="flex flex-col items-end">
               <button
                 onClick={handleLaunch}
-                className="btn-luminous px-6 py-2 text-sm"
+                className="group btn-luminous px-6 py-2 text-sm"
               >
-                <Play className="w-3.5 h-3.5 fill-current" />
+                <Play className="w-3.5 h-3.5 fill-current icon-play-hover" />
                 {t.instances.play}
               </button>
             </div>

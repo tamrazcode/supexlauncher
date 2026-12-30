@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowRight,
   Boxes,
   Clock,
   Compass,
@@ -93,7 +92,7 @@ export function HomePage() {
           <Loader2 className="w-6 h-6 animate-spin" />
         </div>
       ) : featured ? (
-        <section className="glow-card glow-card-accent p-7 flex flex-col justify-between min-h-[250px] gap-6">
+        <section className="obsidian-panel rounded-3xl p-7 flex flex-col justify-between min-h-[240px] gap-6">
           <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
             <div className="flex items-center gap-4 min-w-0">
               <InstanceAvatar
@@ -147,33 +146,33 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => openInstance(featured.id, "mods")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
               >
-                <Package className="w-3.5 h-3.5" />
+                <Package className="w-3.5 h-3.5 icon-wiggle-hover" />
                 Моды
               </button>
               <button
                 type="button"
                 onClick={() => openInstance(featured.id, "console")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
               >
-                <Terminal className="w-3.5 h-3.5" />
+                <Terminal className="w-3.5 h-3.5 icon-nudge-hover" />
                 Консоль
               </button>
               <button
                 type="button"
                 onClick={() => api.openPathInExplorer(featured.dirPath)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
               >
-                <FolderOpen className="w-3.5 h-3.5" />
+                <FolderOpen className="w-3.5 h-3.5 icon-bounce-hover" />
                 Папка
               </button>
               <button
                 type="button"
                 onClick={() => openInstance(featured.id, "settings")}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
+                className="group inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/45 border border-white/15 text-xs font-medium text-zinc-200 hover:text-white transition cursor-pointer"
               >
-                <Settings className="w-3.5 h-3.5" />
+                <Settings className="w-3.5 h-3.5 icon-spin-hover" />
                 Настройки
               </button>
             </div>
@@ -190,26 +189,25 @@ export function HomePage() {
               <button
                 type="button"
                 onClick={() => handleKill(featured.id)}
-                className="glow-pill glow-pill-red !px-7 !py-3 !text-sm cursor-pointer"
+                className="group glow-pill glow-pill-red !px-7 !py-3 !text-sm cursor-pointer"
               >
-                <Square className="w-4 h-4 fill-current" />
+                <Square className="w-4 h-4 fill-current icon-pulse-hover" />
                 Остановить
               </button>
             ) : (
               <button
                 type="button"
                 onClick={() => handleLaunch(featured.id)}
-                className="inline-flex items-center gap-2.5 px-8 py-3 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-sm font-extrabold shadow-2xl transition cursor-pointer"
+                className="group inline-flex items-center gap-2.5 px-8 py-3 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 text-sm font-extrabold shadow-2xl transition cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current" />
+                <Play className="w-4 h-4 fill-current icon-play-hover" />
                 Играть
-                <ArrowRight className="w-4 h-4" />
               </button>
             )}
           </div>
         </section>
       ) : (
-        <section className="glow-card glow-card-accent p-8 text-center space-y-4">
+        <section className="obsidian-panel rounded-3xl p-8 text-center space-y-4">
           <div className="relative z-10 space-y-3">
             <h1 className="text-2xl font-extrabold text-white">
               Добро пожаловать в Supex
@@ -246,6 +244,7 @@ export function HomePage() {
             title: "Все инстансы",
             desc: `Сборок: ${instances.length}`,
             icon: Boxes,
+            iconAnim: "icon-wiggle-hover",
             tone: "glow-card-accent",
             onClick: () => setPage("instances"),
           },
@@ -253,6 +252,7 @@ export function HomePage() {
             title: "Маркетплейс",
             desc: "Моды, модпаки, шейдеры",
             icon: Compass,
+            iconAnim: "icon-compass-hover",
             tone: "glow-card-blue",
             onClick: () => setPage("marketplace"),
           },
@@ -260,6 +260,7 @@ export function HomePage() {
             title: "Серверы и LAN",
             desc: "Пинг серверов и локальная сеть",
             icon: Wifi,
+            iconAnim: "icon-pulse-hover",
             tone: "glow-card-amber",
             onClick: () => setPage("lan"),
           },
@@ -267,6 +268,7 @@ export function HomePage() {
             title: "Аккаунты и 3D-скин",
             desc: activeAccount ? activeAccount.username : "Добавить профиль",
             icon: User,
+            iconAnim: "icon-bounce-hover",
             tone: "glow-card-violet",
             onClick: () => setPage("accounts"),
           },
@@ -277,10 +279,10 @@ export function HomePage() {
               key={card.title}
               type="button"
               onClick={card.onClick}
-              className={`glow-card ${card.tone} p-5 text-left space-y-3 cursor-pointer`}
+              className={`group glow-card ${card.tone} p-5 text-left space-y-3 cursor-pointer`}
             >
               <div className="relative z-10 glow-icon-tile text-white">
-                <Icon className="w-4 h-4" />
+                <Icon className={`w-4 h-4 ${card.iconAnim}`} />
               </div>
               <div className="relative z-10">
                 <div className="text-sm font-bold text-white">{card.title}</div>
@@ -333,10 +335,10 @@ export function HomePage() {
                     e.stopPropagation();
                     handleLaunch(inst.id);
                   }}
-                  className="p-2 rounded-full bg-white/10 hover:bg-white text-white hover:text-zinc-950 transition cursor-pointer shrink-0"
+                  className="group p-2 rounded-full bg-white/10 hover:bg-white text-white hover:text-zinc-950 transition cursor-pointer shrink-0"
                   title="Играть"
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <Play className="w-3.5 h-3.5 fill-current icon-play-hover" />
                 </button>
               </div>
             ))}

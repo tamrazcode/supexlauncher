@@ -719,7 +719,7 @@ export function SettingsPage() {
 
           {section === "about" && sysInfoQuery.data && (
             <div className="space-y-4">
-              <section className="glow-card glow-card-emerald p-6 space-y-5">
+              <section className="obsidian-panel rounded-3xl p-6 space-y-5">
                 <div className="relative z-10 flex flex-wrap items-center justify-between gap-4">
                   <div className="flex items-center gap-4">
                     <img

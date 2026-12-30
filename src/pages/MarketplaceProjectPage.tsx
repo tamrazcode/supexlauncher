@@ -282,7 +282,7 @@ export function MarketplaceProjectPage() {
       ) : (
         <>
           {/* Hero banner card */}
-          <div className="glow-card glow-card-emerald p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+          <div className="obsidian-panel rounded-3xl p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
             <div className="relative z-10 flex items-start gap-4 min-w-0">
               {details.iconUrl ? (
                 <img

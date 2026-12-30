@@ -218,7 +218,6 @@ export function InstancesPage() {
               st === "downloading" ||
               st === "launching" ||
               st === "running";
-            const tone = cardToneForLoader(inst.loaderType);
             const pillTone = pillToneForLoader(inst.loaderType);
 
             return (
@@ -226,7 +225,7 @@ export function InstancesPage() {
                 key={inst.id}
                 onClick={() => openInstance(inst.id)}
                 onContextMenu={(e) => instanceCtx.openForInstance(e, inst)}
-                className={`glow-card ${tone} p-5 cursor-pointer flex flex-col justify-between min-h-[210px]`}
+                className="obsidian-panel rounded-2xl hover:border-white/20 transition p-5 cursor-pointer flex flex-col justify-between min-h-[210px]"
               >
                 <div className="relative z-10 space-y-4">
                   {/* Top icon tile + status pill */}

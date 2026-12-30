@@ -1,6 +1,6 @@
 [package]
 name = "supex"
-version = "0.3.4"
+version = "0.3.5"
 description = "Supex — Universal Minecraft Launcher"
 authors = ["Supex Team"]
 edition = "2021"

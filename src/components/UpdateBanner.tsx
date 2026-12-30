@@ -73,9 +73,12 @@ export function UpdateBanner() {
   };
 
   return (
-    <div className="mb-6 glow-card glow-card-emerald !rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+    <div className="mb-6 obsidian-panel rounded-2xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <div className="relative z-10 flex items-center gap-3 min-w-0">
-        <div className="glow-icon-tile !w-9 !h-9 text-emerald-300 shrink-0">
+        <div
+          className="glow-icon-tile !w-9 !h-9 shrink-0"
+          style={{ color: "var(--accent-400)" }}
+        >
           <Sparkles className="w-4 h-4" />
         </div>
         <div className="min-w-0">

@@ -1,10 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "@tauri-apps/api/event";
 import {
-  Boxes,
   Check,
   Copy,
   Home,
@@ -138,6 +137,24 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [isMaximized, setIsMaximized] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
+  const [instanceOrder, setInstanceOrder] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem("supex_instance_order");
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dragState, setDragState] = useState<{
+    id: string;
+    startIndex: number;
+    targetIndex: number;
+    startY: number;
+    deltaY: number;
+    active: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
   const accountPopoverRef = useRef<HTMLDivElement>(null);
   const accountMenuPortalRef = useRef<HTMLDivElement>(null);
   const instanceCtx = useInstanceContextMenu();
@@ -281,7 +298,64 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const accounts = accountsQuery.data ?? [];
   const activeAccount = accounts.find((a) => a.isActive) ?? accounts[0] ?? null;
-  const instances = instancesQuery.data ?? [];
+  const rawInstances = instancesQuery.data ?? [];
+
+  const instances = useMemo(() => {
+    if (instanceOrder.length === 0) return rawInstances;
+    const rank = new Map(instanceOrder.map((id, idx) => [id, idx]));
+    return [...rawInstances].sort((a, b) => {
+      const ra = rank.get(a.id) ?? 9999;
+      const rb = rank.get(b.id) ?? 9999;
+      return ra - rb;
+    });
+  }, [rawInstances, instanceOrder]);
+
+  useEffect(() => {
+    if (!dragState) return;
+    const ITEM_STEP = 50;
+    const total = instances.length;
+
+    const onMove = (e: PointerEvent) => {
+      const dy = e.clientY - dragState.startY;
+      const active = dragState.active || Math.abs(dy) > 6;
+      if (!active) return;
+      const targetIndex = Math.max(
+        0,
+        Math.min(total - 1, dragState.startIndex + Math.round(dy / ITEM_STEP))
+      );
+      setDragState((prev) =>
+        prev ? { ...prev, deltaY: dy, targetIndex, active: true } : null
+      );
+    };
+
+    const onUp = () => {
+      setDragState((prev) => {
+        if (prev?.active) {
+          suppressNextClickRef.current = true;
+          window.setTimeout(() => {
+            suppressNextClickRef.current = false;
+          }, 80);
+          if (prev.targetIndex !== prev.startIndex) {
+            const ids = instances.map((i) => i.id);
+            const [moved] = ids.splice(prev.startIndex, 1);
+            ids.splice(prev.targetIndex, 0, moved);
+            setInstanceOrder(ids);
+            localStorage.setItem("supex_instance_order", JSON.stringify(ids));
+          }
+        }
+        return null;
+      });
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+    return () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+  }, [dragState?.id, dragState?.startIndex, dragState?.startY, dragState?.active, instances]);
 
   const bgBlur = settingsQuery.data?.backgroundBlur ?? 8;
   const bgDim = settingsQuery.data?.backgroundDim ?? 60;
@@ -456,19 +530,19 @@ export function AppShell({ children }: { children: ReactNode }) {
               )}
           </div>
 
-          {/* 2. Home, Marketplace, All Instances */}
+          {/* 2. Home & Marketplace */}
           <div className="flex flex-col items-center gap-1.5 mt-1">
             <Tooltip label="Главная">
               <button
                 type="button"
                 onClick={() => setPage("home")}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                className={`group w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
                   page === "home"
                     ? "accent-active"
                     : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Home className="w-5 h-5" />
+                <Home className="w-5 h-5 icon-bounce-hover" />
               </button>
             </Tooltip>
 
@@ -476,56 +550,95 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setPage("marketplace")}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                className={`group w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
                   page === "marketplace" || page === "marketplace-project"
                     ? "accent-active"
                     : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Store className="w-5 h-5" />
-              </button>
-            </Tooltip>
-
-            <Tooltip label="Все инстансы">
-              <button
-                type="button"
-                onClick={() => setPage("instances")}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
-                  page === "instances"
-                    ? "accent-active"
-                    : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
-                }`}
-              >
-                <Boxes className="w-5 h-5" />
+                <Store className="w-5 h-5 icon-wiggle-hover" />
               </button>
             </Tooltip>
           </div>
 
-          {/* 3. Small clean spacing gap -> Scrollable Instance Avatars (XMCL-style) */}
-          <div className="flex-1 min-h-0 w-full overflow-y-auto flex flex-col items-center gap-2 py-3">
-            {instances.map((inst) => {
+          {/* Subtle divider between navigation and instances list */}
+          <div className="w-7 h-[1.5px] rounded-full bg-white/15 shrink-0 my-0.5" />
+
+          {/* 3. Scrollable & Draggable Instance Avatars (XMCL-style, strictly clipped so they never overlap bottom nav) */}
+          <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex flex-col items-center gap-2 py-2">
+            {instances.map((inst, idx) => {
               const active =
                 page === "instance-detail" && selectedInstanceId === inst.id;
+              const isDraggingThis = dragState?.active && dragState.id === inst.id;
+
+              let shiftY = 0;
+              if (dragState?.active && !isDraggingThis) {
+                if (
+                  dragState.startIndex < dragState.targetIndex &&
+                  idx > dragState.startIndex &&
+                  idx <= dragState.targetIndex
+                ) {
+                  shiftY = -50;
+                } else if (
+                  dragState.startIndex > dragState.targetIndex &&
+                  idx >= dragState.targetIndex &&
+                  idx < dragState.startIndex
+                ) {
+                  shiftY = 50;
+                }
+              }
+
               return (
                 <div
                   key={inst.id}
-                  className="relative flex items-center justify-center w-full"
+                  style={{
+                    transform: isDraggingThis
+                      ? `translateY(${dragState.deltaY}px) scale(1.12)`
+                      : `translateY(${shiftY}px)`,
+                    transition: isDraggingThis
+                      ? "none"
+                      : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
+                    zIndex: isDraggingThis ? 30 : 1,
+                  }}
+                  className="relative flex items-center justify-center w-full select-none"
                 >
-                  {active && (
+                  {active && !isDraggingThis && (
                     <span
                       style={{ backgroundColor: "var(--accent-400)" }}
                       className="absolute left-0.5 w-1 h-6 rounded-full"
                     />
                   )}
-                  <Tooltip label={`${inst.name} (${inst.mcVersion})`}>
+                  <Tooltip
+                    label={
+                      isDraggingThis
+                        ? ""
+                        : `${inst.name} (${inst.mcVersion}) — перетащите для сортировки`
+                    }
+                  >
                     <button
                       type="button"
-                      onClick={() => openInstance(inst.id)}
+                      onPointerDown={(e) => {
+                        if (e.button !== 0) return;
+                        setDragState({
+                          id: inst.id,
+                          startIndex: idx,
+                          targetIndex: idx,
+                          startY: e.clientY,
+                          deltaY: 0,
+                          active: false,
+                        });
+                      }}
+                      onClick={() => {
+                        if (suppressNextClickRef.current) return;
+                        openInstance(inst.id);
+                      }}
                       onContextMenu={(e) => instanceCtx.openForInstance(e, inst)}
-                      className={`p-0.5 rounded-2xl border-2 transition hover:scale-105 cursor-pointer ${
-                        active
-                          ? "border-[var(--accent-400)] shadow-[0_0_16px_rgba(var(--accent-rgb),0.45)]"
-                          : "border-transparent opacity-85 hover:opacity-100"
+                      className={`p-0.5 rounded-2xl border-2 transition cursor-pointer ${
+                        isDraggingThis
+                          ? "border-[var(--accent-400)] cursor-grabbing"
+                          : active
+                            ? "border-[var(--accent-400)] hover:scale-105"
+                            : "border-transparent opacity-85 hover:opacity-100 hover:scale-105"
                       }`}
                     >
                       <InstanceAvatar
@@ -543,26 +656,26 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setCreateModalOpen(true)}
-                className="w-10 h-10 rounded-2xl border border-dashed border-white/15 flex items-center justify-center text-zinc-400 hover:text-white hover:border-white/35 transition cursor-pointer shrink-0"
+                className="group w-10 h-10 rounded-2xl border border-dashed border-white/15 flex items-center justify-center text-zinc-400 hover:text-white hover:border-white/35 transition cursor-pointer shrink-0"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 icon-plus-hover" />
               </button>
             </Tooltip>
           </div>
 
-          {/* 4. Bottom: Servers/LAN & Global Settings */}
-          <div className="flex flex-col items-center gap-1.5 mt-auto pt-1">
+          {/* 4. Bottom: Servers/LAN & Global Settings (pinned, never overlapped by scrolled instances) */}
+          <div className="shrink-0 relative z-20 w-full flex flex-col items-center gap-1.5 pt-2">
             <Tooltip label="Серверы и LAN">
               <button
                 type="button"
                 onClick={() => setPage("lan")}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                className={`group w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
                   page === "lan"
                     ? "accent-active"
                     : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Wifi className="w-5 h-5" />
+                <Wifi className="w-5 h-5 icon-pulse-hover" />
               </button>
             </Tooltip>
 
@@ -570,13 +683,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setPage("settings")}
-                className={`w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
+                className={`group w-11 h-11 rounded-2xl flex items-center justify-center border transition cursor-pointer ${
                   page === "settings"
                     ? "accent-active"
                     : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Settings className="w-5 h-5" />
+                <Settings className="w-5 h-5 icon-spin-hover" />
               </button>
             </Tooltip>
           </div>

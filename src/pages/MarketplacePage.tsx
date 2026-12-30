@@ -332,15 +332,7 @@ export function MarketplacePage() {
                   projectType: proj.projectType || projectType,
                 })
               }
-              className={`glow-card ${
-                proj.source === "curseforge"
-                  ? "glow-card-amber"
-                  : projectType === "shader"
-                    ? "glow-card-violet"
-                    : projectType === "resourcepack" || projectType === "modpack"
-                      ? "glow-card-blue"
-                      : "glow-card-emerald"
-              } p-4 flex gap-3.5 cursor-pointer`}
+              className="obsidian-panel rounded-2xl hover:border-white/20 transition p-4 flex gap-3.5 cursor-pointer"
             >
               {proj.iconUrl ? (
                 <img

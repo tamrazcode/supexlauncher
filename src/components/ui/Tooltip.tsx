@@ -59,6 +59,7 @@ export function Tooltip({
     >
       {children}
       {pos &&
+        label &&
         createPortal(
           <div
             style={{
