@@ -323,20 +323,43 @@ fn create_windows_shortcuts_and_registry(
         script.push_str(&format!(
             "$d = [Environment]::GetFolderPath('Desktop'); \
              $s = $ws.CreateShortcut((Join-Path $d 'Supex.lnk')); \
-             $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.Save(); ",
-            exe_s, dir_s
+             $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{},0'; $s.Save(); ",
+            exe_s, dir_s, exe_s
         ));
     }
     if start_menu {
         script.push_str(&format!(
             "$sm = [Environment]::GetFolderPath('Programs'); \
              $s2 = $ws.CreateShortcut((Join-Path $sm 'Supex.lnk')); \
-             $s2.TargetPath = '{}'; $s2.WorkingDirectory = '{}'; $s2.Save(); ",
-            exe_s, dir_s
+             $s2.TargetPath = '{}'; $s2.WorkingDirectory = '{}'; $s2.IconLocation = '{},0'; $s2.Save(); ",
+            exe_s, dir_s, exe_s
         ));
     }
 
-    // Register in HKCU Uninstall for Windows Settings -> Installed Apps
+    // Write clean uninstaller script inside install_dir
+    let uninstall_ps1 = install_dir.join("uninstall.ps1");
+    let uninstall_code = format!(
+        r#"Stop-Process -Name 'supex' -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
+$d = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Supex.lnk'
+$sm = Join-Path ([Environment]::GetFolderPath('Programs')) 'Supex.lnk'
+if (Test-Path $d) {{ Remove-Item -Force $d -ErrorAction SilentlyContinue }}
+if (Test-Path $sm) {{ Remove-Item -Force $sm -ErrorAction SilentlyContinue }}
+Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SupexLauncher' -Recurse -Force -ErrorAction SilentlyContinue
+$dir = '{dir}'
+Start-Process -WindowStyle Hidden cmd.exe -ArgumentList "/C timeout /t 1 /nobreak >nul & rmdir /s /q `"$dir`""
+"#,
+        dir = dir_s
+    );
+    let _ = fs::write(&uninstall_ps1, uninstall_code);
+    let uninstall_cmd = format!(
+        "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
+        uninstall_ps1.to_string_lossy()
+    );
+    let uninstall_cmd_esc = uninstall_cmd.replace('\'', "''");
+    let size_kb = fs::metadata(exe_path).map(|m| m.len() / 1024).unwrap_or(20480);
+
+    // Register in HKCU Uninstall for Windows Settings -> Installed Apps & Control Panel
     script.push_str(&format!(
         "$k = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\SupexLauncher'; \
          New-Item -Path $k -Force | Out-Null; \
@@ -344,8 +367,14 @@ fn create_windows_shortcuts_and_registry(
          Set-ItemProperty -Path $k -Name 'DisplayVersion' -Value '{}'; \
          Set-ItemProperty -Path $k -Name 'Publisher' -Value 'Supex Team'; \
          Set-ItemProperty -Path $k -Name 'InstallLocation' -Value '{}'; \
-         Set-ItemProperty -Path $k -Name 'DisplayIcon' -Value '{}';",
-        version, dir_s, exe_s
+         Set-ItemProperty -Path $k -Name 'DisplayIcon' -Value '{},0'; \
+         Set-ItemProperty -Path $k -Name 'UninstallString' -Value '{}'; \
+         Set-ItemProperty -Path $k -Name 'QuietUninstallString' -Value '{}'; \
+         Set-ItemProperty -Path $k -Name 'NoModify' -Type DWord -Value 1; \
+         Set-ItemProperty -Path $k -Name 'NoRepair' -Type DWord -Value 1; \
+         Set-ItemProperty -Path $k -Name 'EstimatedSize' -Type DWord -Value {}; \
+         Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue;",
+        version, dir_s, exe_s, uninstall_cmd_esc, uninstall_cmd_esc, size_kb
     ));
 
     let _ = Command::new("powershell")
