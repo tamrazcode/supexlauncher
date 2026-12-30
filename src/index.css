@@ -33,6 +33,19 @@
   body {
     background-color: var(--bg-base);
     color: var(--text-main);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  img,
+  a {
+    -webkit-user-drag: none;
+  }
+
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
   }
 
   input[type="range"] {

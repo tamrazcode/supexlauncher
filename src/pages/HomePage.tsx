@@ -19,6 +19,7 @@ import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { InstanceAvatar } from "../components/InstanceIconPicker";
 import { PlayerHeadAvatar } from "../components/PlayerHeadAvatar";
+import { useInstanceContextMenu } from "../hooks/useInstanceContextMenu";
 
 function formatPlaytime(seconds: number): string {
   if (seconds < 60) return "< 1 мин";
@@ -34,6 +35,7 @@ export function HomePage() {
   const setCreateModalOpen = useAppStore((s) => s.setCreateModalOpen);
   const statuses = useAppStore((s) => s.statuses);
   const pushToast = useAppStore((s) => s.pushToast);
+  const instanceCtx = useInstanceContextMenu();
 
   const instancesQuery = useQuery({
     queryKey: ["instances"],
@@ -307,6 +309,7 @@ export function HomePage() {
               <div
                 key={inst.id}
                 onClick={() => openInstance(inst.id)}
+                onContextMenu={(e) => instanceCtx.openForInstance(e, inst)}
                 className="obsidian-panel rounded-2xl p-3.5 flex items-center justify-between gap-3 hover:border-white/20 transition cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
@@ -340,6 +343,7 @@ export function HomePage() {
           </div>
         </section>
       )}
+      {instanceCtx.modals}
     </div>
   );
 }

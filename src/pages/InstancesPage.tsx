@@ -18,6 +18,7 @@ import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
 import { InstanceAvatar } from "../components/InstanceIconPicker";
+import { useInstanceContextMenu } from "../hooks/useInstanceContextMenu";
 
 function formatPlaytime(seconds: number, locale: string): string {
   if (seconds < 60) return locale === "ru" ? "< 1 мин" : "< 1 min";
@@ -65,6 +66,7 @@ export function InstancesPage() {
 
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const instanceCtx = useInstanceContextMenu();
 
   const instancesQuery = useQuery({
     queryKey: ["instances"],
@@ -223,6 +225,7 @@ export function InstancesPage() {
               <div
                 key={inst.id}
                 onClick={() => openInstance(inst.id)}
+                onContextMenu={(e) => instanceCtx.openForInstance(e, inst)}
                 className={`glow-card ${tone} p-5 cursor-pointer flex flex-col justify-between min-h-[210px]`}
               >
                 <div className="relative z-10 space-y-4">
@@ -326,6 +329,7 @@ export function InstancesPage() {
               <div
                 key={inst.id}
                 onClick={() => openInstance(inst.id)}
+                onContextMenu={(e) => instanceCtx.openForInstance(e, inst)}
                 className="flex items-center justify-between gap-4 px-5 py-3.5 hover:bg-white/[0.03] transition cursor-pointer"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -369,6 +373,7 @@ export function InstancesPage() {
           })}
         </div>
       )}
+      {instanceCtx.modals}
     </div>
   );
 }

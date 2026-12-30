@@ -58,8 +58,20 @@ export function App() {
     };
   }, [appendLog, queryClient, setInstanceStatus, setLocale, upsertTask]);
 
-  // Global keyboard shortcuts (Ctrl+N, Ctrl+,)
+  // Native desktop feel: block browser context menu & browser shortcuts (F5, Ctrl+R, Ctrl+P, Ctrl+S, Alt+Arrows)
   useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (!isEditable) {
+        e.preventDefault();
+      }
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
@@ -67,10 +79,21 @@ export function App() {
       } else if (e.ctrlKey && e.key === ",") {
         e.preventDefault();
         setPage("settings");
+      } else if (
+        e.key === "F5" ||
+        (e.ctrlKey && ["r", "p", "s", "u"].includes(e.key.toLowerCase())) ||
+        (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
+      ) {
+        e.preventDefault();
       }
     };
+
+    window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("contextmenu", onContextMenu);
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, [setCreateModalOpen, setPage]);
 
   return (

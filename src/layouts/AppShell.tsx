@@ -23,6 +23,7 @@ import { ToastContainer } from "../components/ui/ToastContainer";
 import { Tooltip } from "../components/ui/Tooltip";
 import { PlayerHeadAvatar } from "../components/PlayerHeadAvatar";
 import { InstanceAvatar } from "../components/InstanceIconPicker";
+import { useInstanceContextMenu } from "../hooks/useInstanceContextMenu";
 
 export function applyThemeAndAccent(theme: string, accentColor: string) {
   const root = document.documentElement;
@@ -59,6 +60,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
   const accountPopoverRef = useRef<HTMLDivElement>(null);
+  const instanceCtx = useInstanceContextMenu();
 
   const accountsQuery = useQuery({
     queryKey: ["accounts"],
@@ -387,6 +389,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <button
                       type="button"
                       onClick={() => openInstance(inst.id)}
+                      onContextMenu={(e) => instanceCtx.openForInstance(e, inst)}
                       className={`p-0.5 rounded-2xl border-2 transition hover:scale-105 cursor-pointer ${
                         active
                           ? "border-[var(--accent-400)] shadow-[0_0_16px_rgba(var(--accent-rgb),0.45)]"
@@ -458,6 +461,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <ToastContainer />
       <TaskDrawer />
+      {instanceCtx.modals}
     </div>
   );
 }
