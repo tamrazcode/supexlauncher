@@ -1,145 +1,174 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Boxes,
-  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Compass,
+  Cpu,
   Download,
-  ExternalLink,
+  Feather,
+  Flame,
+  Layers,
   Loader2,
   Package,
+  RotateCcw,
+  ScrollText,
   Search,
-  Trash2,
+  Sparkles,
+  Swords,
+  TrendingUp,
+  Users,
+  Wand2,
+  Zap,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { CustomSelect } from "../components/ui/CustomSelect";
-import { findInstalledResource } from "../lib/marketplaceMatch";
-import type { ResourceKind } from "../lib/types";
 
-const PROJECT_TABS = [
-  { id: "mod", label: "Моды", kind: "mod" as ResourceKind },
-  { id: "modpack", label: "Модпаки", kind: "mod" as ResourceKind },
-  { id: "shader", label: "Шейдеры", kind: "shaderpack" as ResourceKind },
-  { id: "resourcepack", label: "Ресурспаки", kind: "resourcepack" as ResourceKind },
-  { id: "datapack", label: "Датапаки", kind: "datapack" as ResourceKind },
-  { id: "world", label: "Карты", kind: "datapack" as ResourceKind },
+const MODPACK_LOADERS = [
+  { id: "fabric", label: "Fabric" },
+  { id: "forge", label: "Forge" },
+  { id: "neoforge", label: "NeoForge" },
+  { id: "quilt", label: "Quilt" },
 ];
+
+const MODRINTH_CATEGORIES = [
+  { id: "adventure", label: "Приключение", icon: Compass },
+  { id: "challenging", label: "Высокая сложность", icon: TrendingUp },
+  { id: "combat", label: "Бой", icon: Swords },
+  { id: "kitchen-sink", label: "Всё сразу", icon: Layers },
+  { id: "lightweight", label: "Малый размер", icon: Feather },
+  { id: "magic", label: "Магия", icon: Wand2 },
+  { id: "multiplayer", label: "Сетевая игра", icon: Users },
+  { id: "optimization", label: "Оптимизация", icon: Zap },
+  { id: "quests", label: "Квесты", icon: ScrollText },
+  { id: "technology", label: "Технологии", icon: Cpu },
+];
+
+const MC_VERSION_PRESETS = [
+  "",
+  "1.21.4",
+  "1.21.1",
+  "1.20.4",
+  "1.20.1",
+  "1.19.2",
+  "1.18.2",
+  "1.16.5",
+  "1.12.2",
+];
+
+function formatDownloads(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function formatRelativeDate(iso: string | null): string {
+  if (!iso) return "";
+  const diffMs = Date.now() - new Date(iso).getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) return "";
+  const days = Math.floor(diffMs / 86400000);
+  if (days === 0) return "сегодня";
+  if (days === 1) return "1 день назад";
+  if (days < 30) return `${days} дн. назад`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months} мес. назад`;
+  return new Date(iso).toLocaleDateString("ru-RU");
+}
 
 export function MarketplacePage() {
   const pushToast = useAppStore((s) => s.pushToast);
   const removeToast = useAppStore((s) => s.removeToast);
   const openInstance = useAppStore((s) => s.openInstance);
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
-  const marketplacePreset = useAppStore((s) => s.marketplacePreset);
-  const clearMarketplacePreset = useAppStore((s) => s.clearMarketplacePreset);
-  const targetInstanceId = useAppStore((s) => s.marketplaceTargetInstanceId);
-  const setTargetInstanceId = useAppStore((s) => s.setMarketplaceTargetInstanceId);
   const queryClient = useQueryClient();
 
   const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
-  const [projectType, setProjectType] = useState<string>(
-    marketplacePreset?.projectType ?? "mod"
-  );
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
-  const [sort, setSort] = useState("relevance");
+  const [sort, setSort] = useState("downloads");
+  const [selectedLoader, setSelectedLoader] = useState<string>("");
+  const [selectedMcVersion, setSelectedMcVersion] = useState<string>("");
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (marketplacePreset) {
-      setProjectType(marketplacePreset.projectType);
-      setTargetInstanceId(marketplacePreset.instanceId);
-      clearMarketplacePreset();
-    }
-  }, [marketplacePreset, clearMarketplacePreset, setTargetInstanceId]);
+  // Featured auto-playing slider state
+  const [slideIdx, setSlideIdx] = useState(0);
+  const [sliderPaused, setSliderPaused] = useState(false);
 
   const settingsQuery = useQuery({
     queryKey: ["app-settings"],
     queryFn: () => api.getAppSettings(),
   });
-
   const cfApiKey = settingsQuery.data?.curseforgeApiKey ?? "";
 
-  const instancesQuery = useQuery({
-    queryKey: ["instances"],
-    queryFn: () => api.listInstances(),
-  });
-
-  const targetInstance =
-    (instancesQuery.data ?? []).find((i) => i.id === targetInstanceId) ??
-    instancesQuery.data?.[0] ??
-    null;
-
-  const activeKind: ResourceKind =
-    PROJECT_TABS.find((t) => t.id === projectType)?.kind ?? "mod";
-
-  const installedResourcesQuery = useQuery({
-    queryKey: ["instance-resources", targetInstance?.id, activeKind],
+  // Top 10 hottest/most popular modpacks for the auto-playing hero slider
+  const featuredQuery = useQuery({
+    queryKey: ["mp-modpacks-featured"],
     queryFn: () =>
-      targetInstance
-        ? api.listInstanceResources(targetInstance.id, activeKind)
-        : [],
-    enabled: Boolean(targetInstance && projectType !== "modpack"),
+      api.marketplaceSearch({
+        source: "modrinth",
+        query: "",
+        projectType: "modpack",
+        sort: "downloads",
+        limit: 10,
+      }),
+    staleTime: 1000 * 60 * 10,
   });
 
-  const handleDeleteInstalled = async (
-    e: React.MouseEvent,
-    projectId: string,
-    title: string,
-    filePath: string
-  ) => {
-    e.stopPropagation();
-    if (!targetInstance) return;
-    setDeletingId(projectId);
-    try {
-      await api.deleteInstanceResource(filePath);
-      await queryClient.invalidateQueries({
-        queryKey: ["instance-resources", targetInstance.id],
-      });
-      pushToast({
-        type: "info",
-        title: `Удалено: ${title}`,
-        description: `Инстанс «${targetInstance.name}»`,
-      });
-    } catch (err) {
-      pushToast({
-        type: "error",
-        title: `Ошибка удаления «${title}»`,
-        description: formatError(err),
-      });
-    } finally {
-      setDeletingId(null);
-    }
-  };
+  const featuredSlides = featuredQuery.data?.hits ?? [];
+
+  useEffect(() => {
+    if (featuredSlides.length <= 1 || sliderPaused) return;
+    const timer = window.setInterval(() => {
+      setSlideIdx((prev) => (prev + 1) % featuredSlides.length);
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [featuredSlides.length, sliderPaused]);
 
   const searchQuery = useQuery({
     queryKey: [
-      "marketplace",
+      "mp-modpacks-list",
       source,
-      projectType,
       submittedQuery,
       sort,
-      targetInstance?.mcVersion,
-      targetInstance?.loaderType,
+      selectedLoader,
+      selectedMcVersion,
+      selectedCategories.join(","),
     ],
     queryFn: () =>
       api.marketplaceSearch({
         source,
         query: submittedQuery,
-        projectType:
-          source === "modrinth" && projectType === "world"
-            ? "datapack"
-            : projectType,
-        mcVersion:
-          projectType === "modpack" ? null : targetInstance?.mcVersion ?? null,
-        loader: projectType === "mod" ? targetInstance?.loaderType ?? null : null,
+        projectType: "modpack",
+        mcVersion: selectedMcVersion || null,
+        loader: selectedLoader || null,
+        categories: selectedCategories.length > 0 ? selectedCategories : null,
         sort,
         limit: 24,
         curseforgeApiKey: source === "curseforge" ? cfApiKey : null,
       }),
     enabled: source === "modrinth" || Boolean(cfApiKey.trim()),
   });
+
+  const toggleCategory = (catId: string) => {
+    setSelectedCategories((prev) =>
+      prev.includes(catId) ? prev.filter((c) => c !== catId) : [...prev, catId]
+    );
+  };
+
+  const resetFilters = () => {
+    setSelectedLoader("");
+    setSelectedMcVersion("");
+    setSelectedCategories([]);
+    setQuery("");
+    setSubmittedQuery("");
+  };
+
+  const hasActiveFilters = Boolean(
+    selectedLoader || selectedMcVersion || selectedCategories.length > 0 || submittedQuery
+  );
 
   const handleInstallModpack = async (
     e: React.MouseEvent,
@@ -151,20 +180,22 @@ export function MarketplacePage() {
     setInstallingId(projectId);
     const toastId = pushToast({
       type: "progress",
-      title: `Начата установка модпака «${title}»`,
-      description: "Скачивание сборки и файлов модов...",
+      title: `Установка сборки «${title}»...`,
+      description: "Создание инстанса и скачивание файлов модпака",
     });
     try {
       const created = await api.marketplaceInstallModpack({
         source,
         projectId,
+        versionId: null,
+        nameOverride: null,
         iconUrl,
       });
       removeToast(toastId);
       await queryClient.invalidateQueries({ queryKey: ["instances"] });
       pushToast({
         type: "success",
-        title: `Модпак «${created.name}» установлен`,
+        title: `Сборка «${created.name}» установлена`,
         description: `Minecraft ${created.mcVersion} (${created.loaderType})`,
         action: {
           label: "Открыть инстанс",
@@ -183,119 +214,20 @@ export function MarketplacePage() {
     }
   };
 
-  const handleInstallResource = async (
-    e: React.MouseEvent,
-    projectId: string,
-    title: string
-  ) => {
-    e.stopPropagation();
-    if (!targetInstance) {
-      pushToast({
-        type: "warning",
-        title: "Нет целевого инстанса",
-        description: "Сначала создайте инстанс в разделе «Инстансы».",
-      });
-      return;
-    }
-    if (source !== "modrinth") {
-      openMarketplaceProject({ source, projectId, projectType });
-      return;
-    }
-    const kind = PROJECT_TABS.find((t) => t.id === projectType)?.kind ?? "mod";
-    setInstallingId(projectId);
-    const toastId = pushToast({
-      type: "progress",
-      title: `Установка «${title}»...`,
-      description: `Инстанс: ${targetInstance.name}`,
-    });
-    try {
-      const files = await api.marketplaceInstallProject(
-        targetInstance.id,
-        projectId,
-        null,
-        kind
-      );
-      removeToast(toastId);
-      await queryClient.invalidateQueries({
-        queryKey: ["instance-resources", targetInstance.id],
-      });
-      pushToast({
-        type: "success",
-        title: `«${title}» установлен`,
-        description: `Добавлено файлов (с зависимостями): ${files.length}`,
-        action: {
-          label: "Открыть инстанс",
-          onClick: () => openInstance(targetInstance.id, "mods"),
-        },
-      });
-    } catch (err) {
-      removeToast(toastId);
-      pushToast({
-        type: "error",
-        title: `Не удалось установить «${title}»`,
-        description: formatError(err),
-      });
-    } finally {
-      setInstallingId(null);
-    }
-  };
-
-  const instanceOptions = (instancesQuery.data ?? []).map((inst) => ({
-    value: inst.id,
-    label: inst.name,
-    sublabel: `${inst.mcVersion} • ${inst.loaderType}`,
-    icon: inst.iconDataUrl ? (
-      <img src={inst.iconDataUrl} alt="" className="w-4 h-4 rounded object-cover" />
-    ) : (
-      <Boxes className="w-3.5 h-3.5 text-emerald-400" />
-    ),
-  }));
+  const activeSlide = featuredSlides[slideIdx % Math.max(1, featuredSlides.length)];
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">
-            Маркетплейс
-          </h1>
-          <p className="text-sm text-zinc-400">
-            Моды, модпаки в 1 клик, шейдеры, ресурспаки, датапаки и карты (Modrinth + CurseForge)
-          </p>
-        </div>
-
-        {/* Target instance CustomSelect */}
-        {projectType !== "modpack" && (
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-zinc-400">Инстанс:</span>
-            <CustomSelect
-              value={targetInstance?.id ?? ""}
-              onChange={setTargetInstanceId}
-              options={instanceOptions}
-              placeholder="Нет инстансов"
-              searchable
-              className="min-w-[220px]"
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Category & Source tabs */}
+    <div className="space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PROJECT_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setProjectType(tab.id)}
-              className={`px-3.5 py-2 rounded-full text-xs font-semibold border transition cursor-pointer ${
-                projectType === tab.id
-                  ? "glow-pill-emerald"
-                  : "border-white/[0.08] bg-[#0b0c10] text-zinc-400 hover:text-zinc-200"
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2.5">
+            <Compass className="w-6 h-6" style={{ color: "var(--accent-400)" }} />
+            Магазин сборок
+          </h1>
+          <p className="text-xs text-zinc-400 mt-0.5">
+            Готовые модпаки в 1 клик • Моды, ресурспаки и шейдеры устанавливаются внутри каждого инстанса
+          </p>
         </div>
 
         <div className="flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#0b0c10] p-1">
@@ -309,7 +241,11 @@ export function MarketplacePage() {
                   ? "text-zinc-950"
                   : "text-zinc-400 hover:text-zinc-200"
               }`}
-              style={source === src ? { backgroundColor: "var(--accent-500)" } : undefined}
+              style={
+                source === src
+                  ? { backgroundColor: "var(--accent-500)" }
+                  : undefined
+              }
             >
               {src}
             </button>
@@ -317,194 +253,439 @@ export function MarketplacePage() {
         </div>
       </div>
 
-      {/* Search & Sort */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          setSubmittedQuery(query);
-        }}
-        className="flex flex-wrap items-center gap-2.5"
-      >
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Поиск (Sodium, Iris, Create, Fabulously Optimized, BSL...)"
-            className="w-full pl-10 pr-4 py-2.5 text-sm rounded-full bg-[#0b0c10] border border-white/[0.09] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/60"
-          />
-        </div>
-        <CustomSelect
-          value={sort}
-          onChange={setSort}
-          options={[
-            { value: "relevance", label: "По релевантности" },
-            { value: "downloads", label: "По скачиваниям" },
-            { value: "updated", label: "По обновлению" },
-            { value: "newest", label: "Сначала новые" },
-          ]}
-          className="min-w-[175px]"
-        />
-        <button type="submit" className="btn-luminous px-5 py-2.5 text-xs">
-          Найти
-        </button>
-      </form>
+      {/* Auto-playing Featured Modpacks Slider (Top 10 Hottest) */}
+      {activeSlide && (
+        <section
+          onMouseEnter={() => setSliderPaused(true)}
+          onMouseLeave={() => setSliderPaused(false)}
+          onClick={() =>
+            openMarketplaceProject({
+              source: "modrinth",
+              projectId: activeSlide.id,
+              projectType: "modpack",
+            })
+          }
+          className="relative obsidian-panel rounded-3xl overflow-hidden min-h-[240px] flex flex-col justify-between p-6 cursor-pointer group"
+        >
+          {/* Background cover image with smooth dark vignette */}
+          {(activeSlide.featuredGallery || activeSlide.iconUrl) && (
+            <div className="pointer-events-none absolute inset-0 z-0">
+              <img
+                src={activeSlide.featuredGallery || activeSlide.iconUrl!}
+                alt=""
+                className={`w-full h-full object-cover transition-transform duration-700 group-hover:scale-105 ${
+                  activeSlide.featuredGallery
+                    ? "opacity-40"
+                    : "opacity-25 blur-xl scale-110"
+                }`}
+              />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#090b10]/95 via-[#090b10]/80 to-[#090b10]/45" />
+            </div>
+          )}
 
-      {source === "curseforge" && !cfApiKey.trim() && (
-        <div className="obsidian-panel rounded-2xl p-4 border-amber-500/30 text-xs text-amber-200">
-          Для поиска по CurseForge укажите API-ключ в разделе <b>Настройки → Сеть и маркетплейс</b>.
-        </div>
-      )}
+          {/* Top badge row + arrows */}
+          <div className="relative z-10 flex items-center justify-between gap-3">
+            <span className="glow-pill glow-pill-accent">
+              <Flame className="w-3.5 h-3.5" />
+              Горячие сборки #{(slideIdx % featuredSlides.length) + 1}
+            </span>
 
-      {/* Results grid */}
-      {searchQuery.isLoading ? (
-        <div className="py-16 flex justify-center text-zinc-400">
-          <Loader2 className="w-6 h-6 animate-spin" />
-        </div>
-      ) : searchQuery.isError ? (
-        <div className="obsidian-panel rounded-2xl border-red-500/30 p-4 text-xs text-red-300">
-          {formatError(searchQuery.error)}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {(searchQuery.data?.hits ?? []).map((proj) => (
             <div
-              key={`${proj.source}-${proj.id}`}
-              onClick={() =>
-                openMarketplaceProject({
-                  source: proj.source === "curseforge" ? "curseforge" : "modrinth",
-                  projectId: proj.id,
-                  projectType: proj.projectType || projectType,
-                })
-              }
-              className="obsidian-panel rounded-2xl hover:border-white/20 transition p-4 flex gap-3.5 cursor-pointer"
+              className="flex items-center gap-1.5"
+              onClick={(e) => e.stopPropagation()}
             >
-              {proj.iconUrl ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setSlideIdx(
+                    (prev) =>
+                      (prev - 1 + featuredSlides.length) % featuredSlides.length
+                  )
+                }
+                className="p-1.5 rounded-full bg-black/55 border border-white/15 text-zinc-200 hover:text-white hover:bg-black/80 transition cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSlideIdx((prev) => (prev + 1) % featuredSlides.length)
+                }
+                className="p-1.5 rounded-full bg-black/55 border border-white/15 text-zinc-200 hover:text-white hover:bg-black/80 transition cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* Center info + CTA */}
+          <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-5 pt-6">
+            <div className="flex items-start gap-4 min-w-0 max-w-2xl">
+              {activeSlide.iconUrl ? (
                 <img
-                  src={proj.iconUrl}
-                  alt={proj.title}
-                  className="relative z-10 w-13 h-13 rounded-2xl object-cover bg-zinc-900 border border-white/10 shrink-0"
+                  src={activeSlide.iconUrl}
+                  alt={activeSlide.title}
+                  className="w-16 h-16 rounded-2xl object-cover border border-white/15 bg-black/50 shrink-0 shadow-lg"
                 />
               ) : (
-                <div className="relative z-10 glow-icon-tile !w-13 !h-13 !rounded-2xl text-zinc-400 shrink-0">
-                  <Package className="w-5 h-5" />
+                <div className="w-16 h-16 rounded-2xl bg-white/[0.06] border border-white/15 flex items-center justify-center shrink-0">
+                  <Package className="w-7 h-7 text-zinc-400" />
                 </div>
               )}
 
-              <div className="relative z-10 min-w-0 flex-1 flex flex-col justify-between gap-2">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold text-white truncate">
-                      {proj.title}
-                    </h3>
-                    <span className="text-[11px] font-mono text-zinc-400 shrink-0">
-                      {proj.downloads >= 1_000_000
-                        ? `${(proj.downloads / 1_000_000).toFixed(1)}M ↓`
-                        : `${(proj.downloads / 1000).toFixed(1)}k ↓`}
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight truncate">
+                    {activeSlide.title}
+                  </h2>
+                  {activeSlide.versions.length > 0 && (
+                    <span className="glow-pill glow-pill-zinc font-mono">
+                      {activeSlide.versions[activeSlide.versions.length - 1]}
                     </span>
-                  </div>
-                  <p className="text-xs text-zinc-300/80 line-clamp-2 mt-0.5 leading-relaxed">
-                    {proj.description}
-                  </p>
+                  )}
                 </div>
-
-                <div className="flex items-center justify-between gap-2 pt-1">
-                  <span className="text-[11px] text-zinc-400 truncate">
-                    by {proj.author}
+                <p className="text-xs sm:text-sm text-zinc-300 line-clamp-2 leading-relaxed">
+                  {activeSlide.description}
+                </p>
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-zinc-400 pt-0.5">
+                  <span>by {activeSlide.author}</span>
+                  <span>•</span>
+                  <span className="font-mono text-zinc-200">
+                    {formatDownloads(activeSlide.downloads)} загрузок
                   </span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        api.openExternalUrl(proj.websiteUrl);
-                      }}
-                      className="p-1.5 rounded-full bg-black/45 border border-white/15 text-zinc-300 hover:text-white cursor-pointer"
-                      title="Открыть в браузере"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </button>
-
-                    {projectType === "modpack" ? (
-                      <button
-                        type="button"
-                        disabled={installingId === proj.id}
-                        onClick={(e) =>
-                          handleInstallModpack(e, proj.id, proj.title, proj.iconUrl)
-                        }
-                        className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
-                      >
-                        {installingId === proj.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5 icon-bounce-hover" />
-                        )}
-                        Установить
-                      </button>
-                    ) : (() => {
-                      const installedMatch = findInstalledResource(
-                        installedResourcesQuery.data ?? [],
-                        { slug: proj.slug, title: proj.title }
-                      );
-                      if (installedMatch) {
-                        return (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-zinc-700/50 border border-white/10 text-zinc-400 text-xs font-semibold cursor-not-allowed"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              Установлено
-                            </button>
-                            <button
-                              type="button"
-                              disabled={deletingId === proj.id}
-                              onClick={(e) =>
-                                handleDeleteInstalled(
-                                  e,
-                                  proj.id,
-                                  proj.title,
-                                  installedMatch.path
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 text-xs font-semibold transition cursor-pointer"
-                              title="Удалить из инстанса"
-                            >
-                              {deletingId === proj.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Trash2 className="w-3.5 h-3.5" />
-                              )}
-                              Удалить
-                            </button>
-                          </div>
-                        );
-                      }
-                      return (
-                        <button
-                          type="button"
-                          disabled={installingId === proj.id}
-                          onClick={(e) => handleInstallResource(e, proj.id, proj.title)}
-                          className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold shadow transition cursor-pointer"
-                        >
-                          {installingId === proj.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5 icon-bounce-hover" />
-                          )}
-                          Установить
-                        </button>
-                      );
-                    })()}
-                  </div>
                 </div>
               </div>
             </div>
-          ))}
-        </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={installingId === activeSlide.id}
+                onClick={(e) =>
+                  handleInstallModpack(
+                    e,
+                    activeSlide.id,
+                    activeSlide.title,
+                    activeSlide.iconUrl
+                  )
+                }
+                className="btn-luminous px-5 py-2.5 text-xs"
+              >
+                {installingId === activeSlide.id ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Download className="w-4 h-4" />
+                )}
+                Установить сборку
+              </button>
+            </div>
+          </div>
+
+          {/* Slide indicator dots */}
+          <div
+            className="relative z-10 flex items-center justify-center gap-1.5 pt-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {featuredSlides.map((s, idx) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSlideIdx(idx)}
+                className="h-1.5 rounded-full transition-all cursor-pointer"
+                style={{
+                  width: idx === slideIdx % featuredSlides.length ? 22 : 6,
+                  backgroundColor:
+                    idx === slideIdx % featuredSlides.length
+                      ? "var(--accent-400)"
+                      : "rgba(255,255,255,0.22)",
+                }}
+              />
+            ))}
+          </div>
+        </section>
       )}
+
+      {/* Main 2-column XMCL layout: Cards Grid (left) + Filters Sidebar (right) */}
+      <div className="flex flex-col xl:flex-row items-start gap-5">
+        {/* Left column: Search + Modpack Cards Grid */}
+        <div className="flex-1 min-w-0 w-full space-y-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSubmittedQuery(query.trim());
+            }}
+            className="flex flex-wrap items-center gap-2.5"
+          >
+            <div className="relative flex-1 min-w-[220px]">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Поиск сборок (Fabulously Optimized, RLCraft, Create...)"
+                className="w-full pl-10 pr-4 py-2.5 text-sm rounded-full bg-black/40 border border-white/10 text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              />
+            </div>
+
+            <CustomSelect
+              value={sort}
+              onChange={setSort}
+              options={[
+                { value: "downloads", label: "По загрузкам" },
+                { value: "relevance", label: "По популярности" },
+                { value: "updated", label: "Недавно обновлённые" },
+                { value: "newest", label: "Новые" },
+              ]}
+              className="w-52"
+            />
+
+            <button type="submit" className="btn-luminous px-5 py-2.5 text-xs">
+              Найти
+            </button>
+          </form>
+
+          {source === "curseforge" && !cfApiKey.trim() ? (
+            <div className="obsidian-panel rounded-2xl p-6 text-xs text-amber-300">
+              Для поиска сборок на CurseForge укажите API-ключ в Настройках → Сеть и маркетплейс.
+            </div>
+          ) : searchQuery.isLoading ? (
+            <div className="py-20 flex justify-center text-zinc-500">
+              <Loader2 className="w-6 h-6 animate-spin" />
+            </div>
+          ) : searchQuery.isError ? (
+            <div className="obsidian-panel rounded-2xl border-red-500/30 p-5 text-xs text-red-300">
+              {formatError(searchQuery.error)}
+            </div>
+          ) : (searchQuery.data?.hits.length ?? 0) === 0 ? (
+            <div className="obsidian-panel rounded-3xl py-16 text-center space-y-3">
+              <div className="text-sm text-zinc-400">
+                По выбранным фильтрам сборки не найдены.
+              </div>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/15 bg-white/[0.05] text-xs font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Сбросить фильтры
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {(searchQuery.data?.hits ?? []).map((proj) => {
+                const latestVer =
+                  proj.versions.length > 0
+                    ? proj.versions[proj.versions.length - 1]
+                    : null;
+                return (
+                  <div
+                    key={`${proj.source}-${proj.id}`}
+                    onClick={() =>
+                      openMarketplaceProject({
+                        source:
+                          proj.source === "curseforge"
+                            ? "curseforge"
+                            : "modrinth",
+                        projectId: proj.id,
+                        projectType: "modpack",
+                      })
+                    }
+                    className="group obsidian-panel rounded-2xl overflow-hidden hover:border-white/20 transition flex flex-col cursor-pointer"
+                  >
+                    {/* XMCL-style top cover banner */}
+                    <div className="relative h-32 bg-black/50 overflow-hidden shrink-0">
+                      {proj.featuredGallery ? (
+                        <img
+                          src={proj.featuredGallery}
+                          alt={proj.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                        />
+                      ) : proj.iconUrl ? (
+                        <img
+                          src={proj.iconUrl}
+                          alt=""
+                          className="w-full h-full object-cover blur-md scale-110 opacity-45"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-zinc-700">
+                          <Sparkles className="w-8 h-8" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/15 to-transparent" />
+
+                      {/* Top pills: source + latest MC version */}
+                      <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                        <span className="px-2 py-0.5 rounded-full bg-black/70 border border-white/15 text-[10px] font-bold uppercase tracking-wider text-zinc-200 backdrop-blur-sm">
+                          {proj.source}
+                        </span>
+                        {latestVer && (
+                          <span className="px-2 py-0.5 rounded-full bg-black/70 border border-white/15 font-mono text-[10px] font-semibold text-zinc-200 backdrop-blur-sm">
+                            {latestVer}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card body */}
+                    <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {proj.iconUrl ? (
+                            <img
+                              src={proj.iconUrl}
+                              alt={proj.title}
+                              className="w-11 h-11 rounded-xl object-cover border border-white/10 bg-zinc-900 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center text-zinc-400 shrink-0">
+                              <Package className="w-5 h-5" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <h3 className="text-sm font-bold text-white truncate">
+                              {proj.title}
+                            </h3>
+                            <div className="text-[11px] text-zinc-400 truncate">
+                              by {proj.author}
+                            </div>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-zinc-400 line-clamp-2 leading-relaxed">
+                          {proj.description}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-zinc-400">
+                        <div className="flex items-center gap-2.5 font-mono">
+                          <span className="inline-flex items-center gap-1 text-zinc-200">
+                            <Download className="w-3 h-3 text-zinc-400" />
+                            {formatDownloads(proj.downloads)}
+                          </span>
+                          {proj.dateModified && (
+                            <span className="inline-flex items-center gap-1 text-zinc-500">
+                              <Clock className="w-3 h-3" />
+                              {formatRelativeDate(proj.dateModified)}
+                            </span>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={installingId === proj.id}
+                          onClick={(e) =>
+                            handleInstallModpack(
+                              e,
+                              proj.id,
+                              proj.title,
+                              proj.iconUrl
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-[11px] font-bold transition cursor-pointer"
+                        >
+                          {installingId === proj.id ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Download className="w-3 h-3" />
+                          )}
+                          Скачать
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right Filter Sidebar (XMCL-style: Loaders, MC Version, Modrinth Categories) */}
+        <aside className="w-full xl:w-[270px] shrink-0 space-y-4">
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-2xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-semibold text-zinc-200 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              Сбросить фильтры
+            </button>
+          )}
+
+          {/* Modloaders */}
+          <div className="obsidian-panel rounded-3xl p-4 space-y-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Загрузчики модов
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {MODPACK_LOADERS.map((loader) => {
+                const active = selectedLoader === loader.id;
+                return (
+                  <button
+                    key={loader.id}
+                    type="button"
+                    onClick={() =>
+                      setSelectedLoader(active ? "" : loader.id)
+                    }
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer text-left ${
+                      active
+                        ? "accent-active"
+                        : "border-white/[0.07] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    {loader.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Minecraft Version */}
+          <div className="obsidian-panel rounded-3xl p-4 space-y-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Версия Minecraft
+            </div>
+            <CustomSelect
+              value={selectedMcVersion}
+              onChange={setSelectedMcVersion}
+              options={MC_VERSION_PRESETS.map((v) => ({
+                value: v,
+                label: v ? `Minecraft ${v}` : "Все версии",
+              }))}
+              className="w-full"
+            />
+          </div>
+
+          {/* Categories (Modrinth) */}
+          <div className="obsidian-panel rounded-3xl p-4 space-y-3">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+              Категории (Modrinth)
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {MODRINTH_CATEGORIES.map((cat) => {
+                const Icon = cat.icon;
+                const active = selectedCategories.includes(cat.id);
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => toggleCategory(cat.id)}
+                    className={`flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-medium border transition cursor-pointer text-left min-w-0 ${
+                      active
+                        ? "accent-active"
+                        : "border-white/[0.07] bg-white/[0.03] text-zinc-300 hover:bg-white/[0.07]"
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{cat.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }

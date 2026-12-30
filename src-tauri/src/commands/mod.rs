@@ -20,7 +20,8 @@ use crate::instances::{self, CreateInstanceRequest, Instance, UpdateInstanceRequ
 use crate::java::{self, JavaRuntime};
 use crate::launcher;
 use crate::marketplace::{
-    self, MarketplaceProjectDetails, MarketplaceSearchResponse, MarketplaceVersion, ModUpdateReport,
+    self, MarketplaceProjectDetails, MarketplaceSearchResponse, MarketplaceVersion, ModUpdateItem,
+    ModUpdateReport, ModrinthHashProject,
 };
 use crate::p2p::{self, LanWorldAnnouncement};
 use crate::storage::{self, GcReport, InstalledResource, ResourceKind};
@@ -54,6 +55,102 @@ pub fn get_system_info(state: State<'_, AppState>) -> AppResult<SystemInfo> {
 #[tauri::command]
 pub fn get_storage_breakdown(state: State<'_, AppState>) -> AppResult<StorageBreakdown> {
     Ok(collect_storage_breakdown(&state.paths))
+}
+
+fn shift_hue_rgb(r: u8, g: u8, b: u8, deg: f32) -> (u8, u8, u8) {
+    let rf = r as f32 / 255.0;
+    let gf = g as f32 / 255.0;
+    let bf = b as f32 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let d = max - min;
+    // Keep dark obsidian background & neutral grays untouched
+    if d < 0.08 {
+        return (r, g, b);
+    }
+    let l = (max + min) * 0.5;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let mut h = if (max - rf).abs() < 1e-6 {
+        ((gf - bf) / d) + if gf < bf { 6.0 } else { 0.0 }
+    } else if (max - gf).abs() < 1e-6 {
+        ((bf - rf) / d) + 2.0
+    } else {
+        ((rf - gf) / d) + 4.0
+    };
+    h = (h * 60.0 + deg).rem_euclid(360.0) / 360.0;
+
+    let hue2rgb = |p: f32, q: f32, mut t: f32| -> f32 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            return p + (q - p) * 6.0 * t;
+        }
+        if t < 0.5 {
+            return q;
+        }
+        if t < 2.0 / 3.0 {
+            return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
+        }
+        p
+    };
+
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let nr = (hue2rgb(p, q, h + 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let ng = (hue2rgb(p, q, h) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let nb = (hue2rgb(p, q, h - 1.0 / 3.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    (nr, ng, nb)
+}
+
+#[tauri::command]
+pub fn set_app_accent_icon(app: AppHandle, accent_color: String) -> AppResult<()> {
+    use tauri::Manager;
+    let deg: f32 = match accent_color.as_str() {
+        "blue" => 60.0,
+        "violet" => 115.0,
+        "amber" => -118.0,
+        "rose" => 192.0,
+        "cyan" => 30.0,
+        _ => 0.0,
+    };
+
+    let base = tauri::image::Image::from_bytes(include_bytes!("../../icons/128x128.png"))
+        .map_err(|e| AppError::Other(e.to_string()))?;
+    let w = base.width();
+    let h = base.height();
+    let mut rgba = base.rgba().to_vec();
+
+    if deg.abs() > 0.1 {
+        for px in rgba.chunks_exact_mut(4) {
+            if px[3] > 0 {
+                let (nr, ng, nb) = shift_hue_rgb(px[0], px[1], px[2], deg);
+                px[0] = nr;
+                px[1] = ng;
+                px[2] = nb;
+            }
+        }
+    }
+
+    let img = tauri::image::Image::new_owned(rgba, w, h);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_icon(img.clone());
+    }
+    if let Some(tray) = app.tray_by_id("supex-tray") {
+        let _ = tray.set_icon(Some(img));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -597,6 +694,7 @@ pub async fn marketplace_search(
     project_type: String,
     mc_version: Option<String>,
     loader: Option<String>,
+    categories: Option<Vec<String>>,
     sort: Option<String>,
     offset: Option<usize>,
     limit: Option<usize>,
@@ -620,12 +718,21 @@ pub async fn marketplace_search(
             &project_type,
             mc_version.as_deref(),
             loader.as_deref(),
+            categories.as_deref(),
             sort.as_deref(),
             offset.unwrap_or(0),
             limit.unwrap_or(20),
         )
         .await
     }
+}
+
+#[tauri::command]
+pub async fn lookup_modrinth_by_hashes(
+    state: State<'_, AppState>,
+    hashes: Vec<String>,
+) -> AppResult<std::collections::HashMap<String, ModrinthHashProject>> {
+    marketplace::lookup_modrinth_projects_by_hashes(state.downloader.client(), &hashes).await
 }
 
 #[tauri::command]
@@ -711,6 +818,22 @@ pub async fn marketplace_install_project(
         &inst.loader_type,
         kind,
         Some(cb),
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn check_instance_mod_updates(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<Vec<ModUpdateItem>> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    marketplace::check_instance_mod_updates_modrinth(
+        state.downloader.client(),
+        Path::new(&inst.dir_path),
+        &inst.mc_version,
+        &inst.loader_type,
     )
     .await
 }

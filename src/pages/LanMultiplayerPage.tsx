@@ -65,7 +65,7 @@ export function LanMultiplayerPage() {
           Сеть, Серверы и P2P LAN
         </h1>
         <p className="text-sm text-zinc-400">
-          Живой пинг серверов Minecraft (SLP) и обнаружение/трансляция LAN-миров (UDP 224.0.2.60:4445)
+          Проверка статуса серверов и поиск локальных миров Minecraft
         </p>
       </div>
 
@@ -73,7 +73,7 @@ export function LanMultiplayerPage() {
       <section className="obsidian-panel rounded-3xl p-5 space-y-4">
         <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
           <Server className="w-4 h-4" style={{ color: "var(--accent-400)" }} />
-          Проверка статуса сервера (Server List Ping)
+          Проверка статуса сервера
         </div>
 
         <form onSubmit={handlePing} className="flex gap-2">

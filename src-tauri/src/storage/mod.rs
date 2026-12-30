@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use zip::ZipArchive;
@@ -44,6 +45,7 @@ pub struct InstalledResource {
     pub version: Option<String>,
     pub description: Option<String>,
     pub loader: Option<String>,
+    pub icon_data_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -61,6 +63,48 @@ pub struct ParsedModMetadata {
     pub version: Option<String>,
     pub description: Option<String>,
     pub loader: Option<String>,
+    pub icon_data_url: Option<String>,
+}
+
+fn extract_zip_icon(archive: &mut ZipArchive<File>, entry_path: &str) -> Option<String> {
+    let clean = entry_path.trim().trim_start_matches('/');
+    if clean.is_empty() {
+        return None;
+    }
+    let mut entry = archive.by_name(clean).ok()?;
+    if entry.size() == 0 || entry.size() > 512 * 1024 {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    entry.read_to_end(&mut bytes).ok()?;
+    let lower = clean.to_lowercase();
+    let mime = if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/png"
+    };
+    Some(format!("data:{};base64,{}", mime, BASE64.encode(&bytes)))
+}
+
+fn extract_json_icon_path(val: &serde_json::Value) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        return Some(s.to_string());
+    }
+    if let Some(obj) = val.as_object() {
+        let mut best: Option<(u32, String)> = None;
+        for (k, v) in obj {
+            if let Some(s) = v.as_str() {
+                let sz = k.parse::<u32>().unwrap_or(0);
+                if best.as_ref().map(|b| sz >= b.0).unwrap_or(true) {
+                    best = Some((sz, s.to_string()));
+                }
+            }
+        }
+        return best.map(|b| b.1);
+    }
+    None
 }
 
 pub fn resources_pool_dir(paths: &LauncherPaths) -> PathBuf {
@@ -113,6 +157,13 @@ pub fn store_in_cas(paths: &LauncherPaths, src_file: &Path) -> AppResult<(String
     Ok((sha1, pool_path))
 }
 
+fn read_zip_string(archive: &mut ZipArchive<File>, name: &str) -> Option<String> {
+    let mut entry = archive.by_name(name).ok()?;
+    let mut s = String::new();
+    entry.read_to_string(&mut s).ok()?;
+    Some(s)
+}
+
 /// Inspects a `.jar` / `.zip` archive to extract mod/resourcepack/shaderpack metadata cleanly.
 pub fn parse_archive_metadata(path: &Path) -> ParsedModMetadata {
     let mut meta = ParsedModMetadata::default();
@@ -124,44 +175,44 @@ pub fn parse_archive_metadata(path: &Path) -> ParsedModMetadata {
     };
 
     // 1. Fabric (`fabric.mod.json`)
-    if let Ok(mut entry) = archive.by_name("fabric.mod.json") {
-        let mut s = String::new();
-        if entry.read_to_string(&mut s).is_ok() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
-                meta.detected_kind = Some(ResourceKind::Mod);
-                meta.loader = Some("fabric".to_string());
-                meta.mod_id = v.get("id").and_then(|x| x.as_str()).map(String::from);
-                meta.name = v.get("name").and_then(|x| x.as_str()).map(String::from);
-                meta.version = v.get("version").and_then(|x| x.as_str()).map(String::from);
-                meta.description = v
-                    .get("description")
-                    .and_then(|x| x.as_str())
-                    .map(String::from);
-                return meta;
+    if let Some(s) = read_zip_string(&mut archive, "fabric.mod.json") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+            meta.detected_kind = Some(ResourceKind::Mod);
+            meta.loader = Some("fabric".to_string());
+            meta.mod_id = v.get("id").and_then(|x| x.as_str()).map(String::from);
+            meta.name = v.get("name").and_then(|x| x.as_str()).map(String::from);
+            meta.version = v.get("version").and_then(|x| x.as_str()).map(String::from);
+            meta.description = v
+                .get("description")
+                .and_then(|x| x.as_str())
+                .map(String::from);
+            if let Some(icon_path) = v.get("icon").and_then(extract_json_icon_path) {
+                meta.icon_data_url = extract_zip_icon(&mut archive, &icon_path);
             }
+            return meta;
         }
     }
 
     // 2. Quilt (`quilt.mod.json`)
-    if let Ok(mut entry) = archive.by_name("quilt.mod.json") {
-        let mut s = String::new();
-        if entry.read_to_string(&mut s).is_ok() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
-                meta.detected_kind = Some(ResourceKind::Mod);
-                meta.loader = Some("quilt".to_string());
-                if let Some(ql) = v.get("quilt_loader") {
-                    meta.mod_id = ql.get("id").and_then(|x| x.as_str()).map(String::from);
-                    meta.version = ql.get("version").and_then(|x| x.as_str()).map(String::from);
-                    if let Some(m) = ql.get("metadata") {
-                        meta.name = m.get("name").and_then(|x| x.as_str()).map(String::from);
-                        meta.description = m
-                            .get("description")
-                            .and_then(|x| x.as_str())
-                            .map(String::from);
+    if let Some(s) = read_zip_string(&mut archive, "quilt.mod.json") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+            meta.detected_kind = Some(ResourceKind::Mod);
+            meta.loader = Some("quilt".to_string());
+            if let Some(ql) = v.get("quilt_loader") {
+                meta.mod_id = ql.get("id").and_then(|x| x.as_str()).map(String::from);
+                meta.version = ql.get("version").and_then(|x| x.as_str()).map(String::from);
+                if let Some(m) = ql.get("metadata") {
+                    meta.name = m.get("name").and_then(|x| x.as_str()).map(String::from);
+                    meta.description = m
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .map(String::from);
+                    if let Some(icon_path) = m.get("icon").and_then(extract_json_icon_path) {
+                        meta.icon_data_url = extract_zip_icon(&mut archive, &icon_path);
                     }
                 }
-                return meta;
             }
+            return meta;
         }
     }
 
@@ -170,16 +221,16 @@ pub fn parse_archive_metadata(path: &Path) -> ParsedModMetadata {
         ("META-INF/neoforge.mods.toml", "neoforge"),
         ("META-INF/mods.toml", "forge"),
     ] {
-        if let Ok(mut entry) = archive.by_name(toml_name) {
-            let mut s = String::new();
-            if entry.read_to_string(&mut s).is_ok() {
-                meta.detected_kind = Some(ResourceKind::Mod);
-                meta.loader = Some(loader_name.to_string());
-                meta.mod_id = extract_toml_field(&s, "modId");
-                meta.name = extract_toml_field(&s, "displayName");
-                meta.version = extract_toml_field(&s, "version");
-                return meta;
+        if let Some(s) = read_zip_string(&mut archive, toml_name) {
+            meta.detected_kind = Some(ResourceKind::Mod);
+            meta.loader = Some(loader_name.to_string());
+            meta.mod_id = extract_toml_field(&s, "modId");
+            meta.name = extract_toml_field(&s, "displayName");
+            meta.version = extract_toml_field(&s, "version");
+            if let Some(logo) = extract_toml_field(&s, "logoFile") {
+                meta.icon_data_url = extract_zip_icon(&mut archive, &logo);
             }
+            return meta;
         }
     }
 
@@ -219,18 +270,16 @@ pub fn parse_archive_metadata(path: &Path) -> ParsedModMetadata {
     }
 
     // 6. Resourcepack / Datapack (`pack.mcmeta`)
-    if let Ok(mut entry) = archive.by_name("pack.mcmeta") {
-        let mut s = String::new();
-        if entry.read_to_string(&mut s).is_ok() {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
-                meta.detected_kind = Some(ResourceKind::Resourcepack);
-                meta.description = v
-                    .get("pack")
-                    .and_then(|p| p.get("description"))
-                    .and_then(|d| d.as_str())
-                    .map(String::from);
-                return meta;
-            }
+    if let Some(s) = read_zip_string(&mut archive, "pack.mcmeta") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&s) {
+            meta.detected_kind = Some(ResourceKind::Resourcepack);
+            meta.description = v
+                .get("pack")
+                .and_then(|p| p.get("description"))
+                .and_then(|d| d.as_str())
+                .map(String::from);
+            meta.icon_data_url = extract_zip_icon(&mut archive, "pack.png");
+            return meta;
         }
     }
 
@@ -306,6 +355,7 @@ pub fn import_resource_to_instance(
         version: meta.version,
         description: meta.description,
         loader: meta.loader,
+        icon_data_url: meta.icon_data_url,
     })
 }
 
@@ -354,6 +404,7 @@ pub fn list_instance_resources(
             version: parsed.version,
             description: parsed.description,
             loader: parsed.loader,
+            icon_data_url: parsed.icon_data_url,
         });
     }
 

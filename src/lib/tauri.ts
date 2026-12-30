@@ -21,7 +21,9 @@ import type {
   MarketplaceVersion,
   McLogsUploadResult,
   McProfile,
+  ModUpdateItem,
   ModUpdateReport,
+  ModrinthHashProject,
   ResourceKind,
   ScreenshotInfo,
   ServerPingResult,
@@ -51,6 +53,8 @@ export const api = {
     invoke<AppSettings>("update_app_settings", { settings }),
   getSystemInfo: () => invoke<SystemInfo>("get_system_info"),
   getStorageBreakdown: () => invoke<StorageBreakdown>("get_storage_breakdown"),
+  setAppAccentIcon: (accentColor: string) =>
+    invoke<void>("set_app_accent_icon", { accentColor }),
   saveBackgroundImage: (dataUrl: string) =>
     invoke<string>("save_background_image", { dataUrl }),
   loadLocalImageDataUrl: (path: string) =>
@@ -157,11 +161,16 @@ export const api = {
     projectType: string;
     mcVersion?: string | null;
     loader?: string | null;
+    categories?: string[] | null;
     sort?: string | null;
     offset?: number;
     limit?: number;
     curseforgeApiKey?: string | null;
   }) => invoke<MarketplaceSearchResponse>("marketplace_search", params),
+  lookupModrinthByHashes: (hashes: string[]) =>
+    invoke<Record<string, ModrinthHashProject>>("lookup_modrinth_by_hashes", {
+      hashes,
+    }),
   marketplaceGetVersions: (
     projectId: string,
     mcVersion?: string | null,
@@ -208,6 +217,8 @@ export const api = {
       versionId,
       kind,
     }),
+  checkInstanceModUpdates: (instanceId: string) =>
+    invoke<ModUpdateItem[]>("check_instance_mod_updates", { instanceId }),
   updateInstanceMods: (instanceId: string) =>
     invoke<ModUpdateReport>("update_instance_mods", { instanceId }),
   installModpackMrpack: (mrpackPath: string, nameOverride?: string | null) =>

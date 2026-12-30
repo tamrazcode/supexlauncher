@@ -14,10 +14,8 @@
       * { box-sizing: border-box; margin: 0; padding: 0; font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
       body {
         background-color: var(--bg);
-        background-image:
-          radial-gradient(ellipse 80% 45% at 50% -10%, rgba(16,185,129,0.18), transparent 65%),
-          radial-gradient(rgba(255,255,255,0.05) 1px, transparent 1px);
-        background-size: 100% 100%, 18px 18px;
+        background-image: radial-gradient(rgba(255,255,255,0.045) 1px, transparent 1px);
+        background-size: 20px 20px;
         color: var(--text);
         height: 100vh;
         overflow: hidden;
@@ -50,13 +48,9 @@
       h1 { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 6px; color: #fff; }
       p.sub { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
       .glow-card {
-        border-radius: 20px;
-        background: linear-gradient(180deg, #0b0c10 0%, #070a12 100%);
-        border: 1px solid rgba(52,211,153,0.22);
-        box-shadow:
-          inset 0 -24px 36px -18px rgba(16,185,129,0.45),
-          inset 0 -2px 6px -1px rgba(255,255,255,0.32),
-          inset 0 1px 1px rgba(255,255,255,0.12);
+        border-radius: 18px;
+        background: linear-gradient(180deg, rgba(16,18,23,0.94) 0%, rgba(10,11,15,0.96) 100%);
+        border: 1px solid rgba(255,255,255,0.09);
         padding: 16px 18px;
         margin-top: 14px;
       }
@@ -129,8 +123,13 @@
 
     <div class="content">
       <div>
-        <h1>Установка Supex</h1>
-        <p class="sub">Выберите папку установки — лаунчер сам проверит Java, создаст ярлыки и настроит автообновление.</p>
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px;">
+          <img src="supex-logo.png" alt="Supex" style="width:44px;height:44px;border-radius:12px;object-fit:contain;flex-shrink:0;" />
+          <div>
+            <h1 style="margin-bottom:2px;">Установка Supex</h1>
+            <p class="sub">Выберите папку установки — лаунчер сам проверит Java, создаст ярлыки и настроит автообновление.</p>
+          </div>
+        </div>
 
         <div class="glow-card">
           <label class="label">Папка установки</label>
@@ -162,7 +161,7 @@
       </div>
 
       <div class="footer">
-        <span class="ver">Supex Setup • tamrazcode/supexlauncher</span>
+        <span class="ver">Supex Launcher</span>
         <div class="row">
           <button class="btn btn-primary" id="installBtn">Установить Supex</button>
         </div>

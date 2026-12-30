@@ -108,12 +108,17 @@ pub async fn fetch_loader_versions(
                 .error_for_status()?
                 .json()
                 .await?;
-            // MC 1.21.4 -> NeoForge prefix "21.4."; MC 1.21 -> "21.0."
+            // Support both classic 1.x (MC 1.21.4 -> "21.4.", MC 1.21 -> "21.0.")
+            // and new year-based 26.x+ (MC 26.4.1 -> "26.4.1.", MC 26.4 -> "26.4.0.")
             let parts: Vec<&str> = mc_version.split('.').collect();
             let prefix = if parts.len() >= 2 && parts[0] == "1" {
                 let minor = parts[1];
                 let patch = parts.get(2).copied().unwrap_or("0");
                 format!("{}.{}.", minor, patch)
+            } else if parts.len() >= 3 {
+                format!("{}.{}.{}.", parts[0], parts[1], parts[2])
+            } else if parts.len() == 2 {
+                format!("{}.{}.0.", parts[0], parts[1])
             } else {
                 String::new()
             };

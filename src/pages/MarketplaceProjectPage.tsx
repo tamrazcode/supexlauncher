@@ -7,8 +7,6 @@ import {
   Bug,
   Calendar,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
   Code2,
   Copy,
   Download,
@@ -26,12 +24,12 @@ import {
   ShieldCheck,
   Trash2,
   Users,
-  X,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { RichMarkdown } from "../components/RichMarkdown";
+import { ScreenshotLightbox } from "../components/ScreenshotLightbox";
 import { findInstalledResource } from "../lib/marketplaceMatch";
 import type { ResourceKind } from "../lib/types";
 
@@ -286,11 +284,22 @@ export function MarketplaceProjectPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => setPage("marketplace")}
+          onClick={() => {
+            if (selected.returnToInstanceId) {
+              openInstance(
+                selected.returnToInstanceId,
+                selected.returnToTab ?? "mods"
+              );
+            } else {
+              setPage("marketplace");
+            }
+          }}
           className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.04] text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          Назад в маркетплейс
+          {selected.returnToInstanceId
+            ? "Назад к инстансу"
+            : "Назад в магазин сборок"}
         </button>
 
         {!isModpack && (instancesQuery.data?.length ?? 0) > 0 && (
@@ -914,63 +923,14 @@ export function MarketplaceProjectPage() {
         </>
       )}
 
-      {/* Gallery Lightbox */}
-      {details && lightboxIdx !== null && details.gallery[lightboxIdx] && (
-        <div
-          className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-6"
-          onClick={() => setLightboxIdx(null)}
-        >
-          <button
-            type="button"
-            onClick={() => setLightboxIdx(null)}
-            className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
-
-          {details.gallery.length > 1 && (
-            <>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxIdx(
-                    (lightboxIdx - 1 + details.gallery.length) % details.gallery.length
-                  );
-                }}
-                className="absolute left-5 p-3 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
-              >
-                <ChevronLeft className="w-5 h-5" />
-              </button>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxIdx((lightboxIdx + 1) % details.gallery.length);
-                }}
-                className="absolute right-5 p-3 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
-              >
-                <ChevronRight className="w-5 h-5" />
-              </button>
-            </>
-          )}
-
-          <div
-            className="max-w-5xl max-h-[85vh] flex flex-col items-center gap-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <img
-              src={details.gallery[lightboxIdx].url}
-              alt={details.gallery[lightboxIdx].title ?? ""}
-              className="max-w-full max-h-[75vh] rounded-2xl border border-white/15 object-contain"
-            />
-            {details.gallery[lightboxIdx].title && (
-              <div className="text-sm font-semibold text-white">
-                {details.gallery[lightboxIdx].title}
-              </div>
-            )}
-          </div>
-        </div>
+      {/* Gallery Lightbox (portaled above all UI with Zoom + Prev/Next) */}
+      {details && lightboxIdx !== null && details.gallery.length > 0 && (
+        <ScreenshotLightbox
+          images={details.gallery.map((g) => ({ url: g.url, title: g.title }))}
+          index={lightboxIdx}
+          onChangeIndex={setLightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+        />
       )}
     </div>
   );

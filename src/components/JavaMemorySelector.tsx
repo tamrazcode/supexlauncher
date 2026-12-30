@@ -61,7 +61,7 @@ export function JavaMemorySelector({
           <div>
             <h2 className="text-sm font-bold text-white">Память Java</h2>
             <p className="text-[11px] text-zinc-400">
-              Назначение оперативной памяти для JVM (-Xms / -Xmx)
+              Выделение оперативной памяти для игры
             </p>
           </div>
         </div>

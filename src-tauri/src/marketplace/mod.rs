@@ -30,9 +30,37 @@ pub struct MarketplaceProject {
     pub description: String,
     pub author: String,
     pub icon_url: Option<String>,
+    pub featured_gallery: Option<String>,
     pub downloads: u64,
     pub categories: Vec<String>,
+    pub versions: Vec<String>,
+    pub date_modified: Option<String>,
     pub website_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModrinthHashProject {
+    pub project_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub icon_url: Option<String>,
+    pub project_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateItem {
+    pub sha1: String,
+    pub path: String,
+    pub file_name: String,
+    pub name: String,
+    pub project_id: String,
+    pub current_version: Option<String>,
+    pub latest_version_id: String,
+    pub latest_version_number: String,
+    pub latest_file_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,9 +180,15 @@ struct MrSearchHit {
     description: String,
     author: String,
     icon_url: Option<String>,
+    #[serde(default)]
+    featured_gallery: Option<String>,
     downloads: u64,
     #[serde(default)]
     categories: Vec<String>,
+    #[serde(default)]
+    versions: Vec<String>,
+    #[serde(default)]
+    date_modified: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -204,6 +238,7 @@ pub async fn search_modrinth(
     project_type: &str,
     mc_version: Option<&str>,
     loader: Option<&str>,
+    categories: Option<&[String]>,
     sort: Option<&str>,
     offset: usize,
     limit: usize,
@@ -215,6 +250,14 @@ pub async fn search_modrinth(
     if project_type == "mod" || project_type == "modpack" {
         if let Some(l) = loader.filter(|s| !s.trim().is_empty() && *s != "vanilla") {
             facets.push(vec![format!("categories:{}", l.to_lowercase())]);
+        }
+    }
+    if let Some(cats) = categories {
+        for cat in cats {
+            let trimmed = cat.trim();
+            if !trimmed.is_empty() {
+                facets.push(vec![format!("categories:{}", trimmed.to_lowercase())]);
+            }
         }
     }
 
@@ -257,8 +300,11 @@ pub async fn search_modrinth(
                 description: h.description,
                 author: h.author,
                 icon_url: h.icon_url,
+                featured_gallery: h.featured_gallery,
                 downloads: h.downloads,
                 categories: h.categories,
+                versions: h.versions,
+                date_modified: h.date_modified,
             }
         })
         .collect();
@@ -418,6 +464,71 @@ pub async fn install_modrinth_project(
     }
 
     Ok(installed_files)
+}
+
+/// Checks all installed mods in an instance against Modrinth by SHA-1 and returns which ones have updates available.
+pub async fn check_instance_mod_updates_modrinth(
+    client: &Client,
+    instance_dir: &Path,
+    mc_version: &str,
+    loader: &str,
+) -> AppResult<Vec<ModUpdateItem>> {
+    let installed = storage::list_instance_resources(instance_dir, ResourceKind::Mod)?;
+    if installed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let hashes: Vec<String> = installed.iter().map(|r| r.sha1.clone()).collect();
+    let by_hash: HashMap<String, _> = installed
+        .iter()
+        .map(|r| (r.sha1.to_lowercase(), r.clone()))
+        .collect();
+
+    let loaders = if loader == "vanilla" || loader.is_empty() {
+        vec!["fabric".to_string(), "forge".to_string(), "neoforge".to_string()]
+    } else {
+        vec![loader.to_lowercase()]
+    };
+
+    let resp: HashMap<String, MrVersion> = client
+        .post(format!("{}/version_files/update", MODRINTH_API))
+        .json(&json!({
+            "hashes": hashes,
+            "algorithm": "sha1",
+            "loaders": loaders,
+            "game_versions": [mc_version]
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let mut updates = Vec::new();
+    for (old_hash, latest_raw) in resp {
+        let Some(latest) = map_mr_version(latest_raw) else {
+            continue;
+        };
+        if latest.sha1.as_deref().map(|s| s.to_lowercase()) == Some(old_hash.to_lowercase()) {
+            continue;
+        }
+        let Some(old_res) = by_hash.get(&old_hash.to_lowercase()) else {
+            continue;
+        };
+        updates.push(ModUpdateItem {
+            sha1: old_res.sha1.clone(),
+            path: old_res.path.clone(),
+            file_name: old_res.file_name.clone(),
+            name: old_res.name.clone(),
+            project_id: latest.project_id,
+            current_version: old_res.version.clone(),
+            latest_version_id: latest.id,
+            latest_version_number: latest.version_number,
+            latest_file_name: latest.file_name,
+        });
+    }
+    updates.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(updates)
 }
 
 /// Checks all installed mods in an instance against Modrinth by SHA-1 and updates outdated ones in 1 click.
@@ -808,11 +919,33 @@ pub async fn search_curseforge(
                     .and_then(|l| l.get("thumbnailUrl"))
                     .and_then(|u| u.as_str())
                     .map(String::from),
+                featured_gallery: item
+                    .get("screenshots")
+                    .and_then(|s| s.as_array())
+                    .and_then(|a| a.first())
+                    .and_then(|s| s.get("url"))
+                    .and_then(|u| u.as_str())
+                    .map(String::from),
                 downloads: item
                     .get("downloadCount")
                     .and_then(|x| x.as_u64())
                     .unwrap_or(0),
                 categories: vec![],
+                versions: item
+                    .get("latestFilesIndexes")
+                    .and_then(|a| a.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| {
+                                x.get("gameVersion").and_then(|v| v.as_str()).map(String::from)
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                date_modified: item
+                    .get("dateModified")
+                    .and_then(|x| x.as_str())
+                    .map(String::from),
                 website_url: item
                     .get("links")
                     .and_then(|l| l.get("websiteUrl"))
@@ -1339,4 +1472,101 @@ pub async fn install_modpack_from_marketplace(
     }
 
     Ok(inst)
+}
+
+/// Batch-resolves SHA-1 hashes of installed mods/resourcepacks/shaders to Modrinth projects (icons + slugs + projectIds).
+pub async fn lookup_modrinth_projects_by_hashes(
+    client: &Client,
+    hashes: &[String],
+) -> AppResult<HashMap<String, ModrinthHashProject>> {
+    let clean: Vec<String> = hashes
+        .iter()
+        .map(|h| h.trim().to_lowercase())
+        .filter(|h| h.len() == 40)
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    if clean.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let version_map: HashMap<String, serde_json::Value> = client
+        .post(format!("{}/version_files", MODRINTH_API))
+        .json(&json!({
+            "hashes": clean,
+            "algorithm": "sha1"
+        }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let mut sha_to_pid: HashMap<String, String> = HashMap::new();
+    let mut pids: HashSet<String> = HashSet::new();
+    for (sha, val) in &version_map {
+        if let Some(pid) = val.get("project_id").and_then(|x| x.as_str()) {
+            sha_to_pid.insert(sha.to_lowercase(), pid.to_string());
+            pids.insert(pid.to_string());
+        }
+    }
+    if pids.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let pid_vec: Vec<String> = pids.into_iter().collect();
+    let ids_param = serde_json::to_string(&pid_vec)?;
+    let projects: Vec<serde_json::Value> = client
+        .get(format!("{}/projects", MODRINTH_API))
+        .query(&[("ids", ids_param)])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let mut pid_to_info: HashMap<String, ModrinthHashProject> = HashMap::new();
+    for p in projects {
+        let Some(pid) = p.get("id").and_then(|x| x.as_str()) else {
+            continue;
+        };
+        pid_to_info.insert(
+            pid.to_string(),
+            ModrinthHashProject {
+                project_id: pid.to_string(),
+                slug: p
+                    .get("slug")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                title: p
+                    .get("title")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                description: p
+                    .get("description")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                icon_url: p
+                    .get("icon_url")
+                    .and_then(|x| x.as_str())
+                    .map(String::from),
+                project_type: p
+                    .get("project_type")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("mod")
+                    .to_string(),
+            },
+        );
+    }
+
+    let mut out = HashMap::new();
+    for (sha, pid) in sha_to_pid {
+        if let Some(info) = pid_to_info.get(&pid) {
+            out.insert(sha, info.clone());
+        }
+    }
+    Ok(out)
 }

@@ -306,6 +306,7 @@ export interface InstalledResource {
   version: string | null;
   description: string | null;
   loader: string | null;
+  iconDataUrl: string | null;
 }
 
 export interface GcReport {
@@ -322,9 +323,33 @@ export interface MarketplaceProject {
   description: string;
   author: string;
   iconUrl: string | null;
+  featuredGallery: string | null;
   downloads: number;
   categories: string[];
+  versions: string[];
+  dateModified: string | null;
   websiteUrl: string;
+}
+
+export interface ModrinthHashProject {
+  projectId: string;
+  slug: string;
+  title: string;
+  description: string;
+  iconUrl: string | null;
+  projectType: string;
+}
+
+export interface ModUpdateItem {
+  sha1: string;
+  path: string;
+  fileName: string;
+  name: string;
+  projectId: string;
+  currentVersion: string | null;
+  latestVersionId: string;
+  latestVersionNumber: string;
+  latestFileName: string;
 }
 
 export interface MarketplaceSearchResponse {

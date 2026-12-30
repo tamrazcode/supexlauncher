@@ -45,6 +45,8 @@ export interface MarketplaceSelection {
   source: "modrinth" | "curseforge";
   projectId: string;
   projectType: string;
+  returnToInstanceId?: string | null;
+  returnToTab?: DetailTabId;
 }
 
 export interface MarketplacePreset {

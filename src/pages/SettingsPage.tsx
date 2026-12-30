@@ -222,7 +222,7 @@ export function SettingsPage() {
         </div>
 
         {/* Content panel */}
-        <div className="lg:col-span-3 space-y-5">
+        <div className="lg:col-span-3 min-w-0 space-y-5">
           {section === "appearance" && (
             <section className="obsidian-panel rounded-3xl p-6 space-y-5">
               <h2 className="text-sm font-bold text-white">Тема и акцентный цвет</h2>
@@ -711,7 +711,7 @@ export function SettingsPage() {
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-white/15 bg-white/[0.05] text-xs font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  Очистить хранилище (GC)
+                  Очистить кэш и неиспользуемые файлы
                 </button>
               </div>
             </section>
@@ -725,7 +725,8 @@ export function SettingsPage() {
                     <img
                       src="/supex-logo.png"
                       alt="Supex"
-                      className="w-14 h-14 rounded-2xl object-contain shrink-0 shadow-lg"
+                      style={{ filter: "var(--logo-filter, none)" }}
+                      className="w-14 h-14 rounded-2xl object-contain shrink-0 shadow-lg transition-[filter] duration-300"
                     />
                     <div>
                       <div className="flex items-center gap-2.5">
@@ -737,7 +738,7 @@ export function SettingsPage() {
                         </span>
                       </div>
                       <p className="text-xs text-zinc-400 mt-1">
-                        Универсальный кроссплатформенный лаунчер для Minecraft (Tauri v2 + Rust)
+                        Универсальный лаунчер для Minecraft
                       </p>
                     </div>
                   </div>

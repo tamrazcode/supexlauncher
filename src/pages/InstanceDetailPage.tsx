@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -7,12 +7,12 @@ import {
   Clock,
   Copy,
   Download,
+  ExternalLink,
   FileText,
   FolderOpen,
   Globe,
   Image as ImageIcon,
   Loader2,
-  Package,
   Palette,
   Play,
   RefreshCw,
@@ -24,7 +24,6 @@ import {
   Square,
   Terminal,
   Trash2,
-  X,
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore, type DetailTabId } from "../stores/appStore";
@@ -33,9 +32,18 @@ import { LogConsole } from "../components/LogConsole";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { Switch } from "../components/ui/Switch";
+import { Tooltip } from "../components/ui/Tooltip";
 import { InstanceIconPicker } from "../components/InstanceIconPicker";
 import { RichMarkdown } from "../components/RichMarkdown";
-import type { CrashAnalysis, InstanceLogEvent, ResourceKind } from "../lib/types";
+import { ResourceIcon } from "../components/ResourceIcon";
+import { ScreenshotLightbox } from "../components/ScreenshotLightbox";
+import { InstanceContentStore } from "../components/InstanceContentStore";
+import type {
+  CrashAnalysis,
+  InstanceLogEvent,
+  ModUpdateItem,
+  ResourceKind,
+} from "../lib/types";
 
 const EMPTY_LOGS: InstanceLogEvent[] = [];
 
@@ -59,7 +67,10 @@ export function InstanceDetailPage() {
   const detailTab = useAppStore((s) => s.detailTab);
   const setDetailTab = useAppStore((s) => s.setDetailTab);
   const setPage = useAppStore((s) => s.setPage);
-  const openMarketplaceForInstance = useAppStore((s) => s.openMarketplaceForInstance);
+  const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
+  const setMarketplaceTargetInstanceId = useAppStore(
+    (s) => s.setMarketplaceTargetInstanceId
+  );
   const statuses = useAppStore((s) => s.statuses);
   const logs = useAppStore((s) =>
     selectedId ? s.logs[selectedId] ?? EMPTY_LOGS : EMPTY_LOGS
@@ -105,12 +116,16 @@ export function InstanceDetailPage() {
   const [fullscreen, setFullscreen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [worldToDelete, setWorldToDelete] = useState<string | null>(null);
-  const [overviewLightboxUrl, setOverviewLightboxUrl] = useState<string | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [storeTabOpen, setStoreTabOpen] = useState<DetailTabId | null>(null);
 
   // Diagnostics state
   const [crashAnalysis, setCrashAnalysis] = useState<CrashAnalysis | null>(null);
   const [uploadingLogs, setUploadingLogs] = useState(false);
+  const [checkingModUpdates, setCheckingModUpdates] = useState(false);
   const [updatingMods, setUpdatingMods] = useState(false);
+  const [updatingSingleModSha, setUpdatingSingleModSha] = useState<string | null>(null);
+  const [modUpdatesBySha, setModUpdatesBySha] = useState<Record<string, ModUpdateItem>>({});
 
   // Config editor state
   const [selectedConfig, setSelectedConfig] = useState<string>("");
@@ -192,6 +207,62 @@ export function InstanceDetailPage() {
     queryFn: () => (selectedId ? api.listInstanceScreenshots(selectedId) : []),
     enabled: Boolean(selectedId && (detailTab === "screenshots" || detailTab === "overview")),
   });
+
+  // Batch-resolve Modrinth icons + project links for all installed resources
+  const allHashes = useMemo(() => {
+    const list = [
+      ...(resourcesQuery.data ?? []),
+      ...(overviewModsQuery.data ?? []),
+      ...(overviewPacksQuery.data ?? []),
+      ...(overviewShadersQuery.data ?? []),
+    ];
+    return Array.from(
+      new Set(
+        list
+          .map((r) => r.sha1?.toLowerCase())
+          .filter((h): h is string => Boolean(h && h.length === 40))
+      )
+    ).sort();
+  }, [
+    resourcesQuery.data,
+    overviewModsQuery.data,
+    overviewPacksQuery.data,
+    overviewShadersQuery.data,
+  ]);
+
+  const modrinthMapQuery = useQuery({
+    queryKey: ["modrinth-hash-map", allHashes.join(",")],
+    queryFn: () => api.lookupModrinthByHashes(allHashes),
+    enabled: allHashes.length > 0,
+    staleTime: 1000 * 60 * 15,
+  });
+
+  const modrinthBySha = modrinthMapQuery.data ?? {};
+
+  const openEmbeddedStore = (tab: DetailTabId) => {
+    setDetailTab(tab);
+    setStoreTabOpen(tab);
+  };
+
+  const openResourceProject = (
+    res: { sha1: string; name: string },
+    returnTab: DetailTabId
+  ) => {
+    if (!inst) return;
+    const hit = modrinthBySha[res.sha1?.toLowerCase() ?? ""];
+    if (hit) {
+      setMarketplaceTargetInstanceId(inst.id);
+      openMarketplaceProject({
+        source: "modrinth",
+        projectId: hit.projectId,
+        projectType: hit.projectType,
+        returnToInstanceId: inst.id,
+        returnToTab: returnTab,
+      });
+    } else {
+      showToast("info", `Страница проекта «${res.name}» не найдена на Modrinth`);
+    }
+  };
 
   const configsQuery = useQuery({
     queryKey: ["instance-configs", selectedId],
@@ -291,10 +362,32 @@ export function InstanceDetailPage() {
     }
   };
 
+  const handleCheckModUpdates = async () => {
+    setCheckingModUpdates(true);
+    try {
+      const updates = await api.checkInstanceModUpdates(inst.id);
+      const map: Record<string, ModUpdateItem> = {};
+      for (const u of updates) {
+        map[u.sha1.toLowerCase()] = u;
+      }
+      setModUpdatesBySha(map);
+      if (updates.length === 0) {
+        showToast("success", "Все моды актуальны");
+      } else {
+        showToast("info", `Найдено обновлений модов: ${updates.length}`);
+      }
+    } catch (e) {
+      showToast("error", formatError(e));
+    } finally {
+      setCheckingModUpdates(false);
+    }
+  };
+
   const handleUpdateAllMods = async () => {
     setUpdatingMods(true);
     try {
       const report = await api.updateInstanceMods(inst.id);
+      setModUpdatesBySha({});
       await queryClient.invalidateQueries({
         queryKey: ["instance-resources", inst.id],
       });
@@ -306,6 +399,37 @@ export function InstanceDetailPage() {
       showToast("error", formatError(e));
     } finally {
       setUpdatingMods(false);
+    }
+  };
+
+  const handleUpdateSingleMod = async (upd: ModUpdateItem) => {
+    setUpdatingSingleModSha(upd.sha1.toLowerCase());
+    try {
+      await api.marketplaceInstallProject(
+        inst.id,
+        upd.projectId,
+        upd.latestVersionId,
+        "mod"
+      );
+      if (upd.latestFileName !== upd.fileName) {
+        await api.deleteInstanceResource(upd.path).catch(() => {});
+      }
+      setModUpdatesBySha((prev) => {
+        const next = { ...prev };
+        delete next[upd.sha1.toLowerCase()];
+        return next;
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["instance-resources", inst.id],
+      });
+      showToast(
+        "success",
+        `Обновлён: ${upd.name} (${upd.latestVersionNumber})`
+      );
+    } catch (e) {
+      showToast("error", formatError(e));
+    } finally {
+      setUpdatingSingleModSha(null);
     }
   };
 
@@ -431,7 +555,10 @@ export function InstanceDetailPage() {
         {tabs.map((tab) => (
           <button
             key={tab.id}
-            onClick={() => setDetailTab(tab.id)}
+            onClick={() => {
+              setDetailTab(tab.id);
+              setStoreTabOpen(null);
+            }}
             style={
               detailTab === tab.id
                 ? { borderColor: "var(--accent-400)", color: "var(--accent-400)" }
@@ -492,7 +619,7 @@ export function InstanceDetailPage() {
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => openMarketplaceForInstance(inst.id, "mod")}
+                      onClick={() => openEmbeddedStore("mods")}
                       className="btn-luminous px-3 py-1.5 text-[11px]"
                     >
                       <Download className="w-3 h-3" />
@@ -500,7 +627,10 @@ export function InstanceDetailPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDetailTab("mods")}
+                      onClick={() => {
+                        setStoreTabOpen(null);
+                        setDetailTab("mods");
+                      }}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
                     >
                       <Settings2 className="w-3 h-3" />
@@ -514,46 +644,41 @@ export function InstanceDetailPage() {
                     Моды ещё не установлены
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    {(overviewModsQuery.data ?? []).slice(0, 9).map((mod) => (
-                      <button
-                        key={mod.path}
-                        type="button"
-                        onClick={() => setDetailTab("mods")}
-                        className="flex items-center gap-2 px-2.5 py-2 rounded-xl border border-white/[0.07] bg-black/35 hover:bg-white/[0.05] text-left transition cursor-pointer min-w-0"
-                      >
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{
-                            backgroundColor: mod.enabled
-                              ? "var(--accent-400)"
-                              : "#52525b",
-                          }}
-                        />
-                        <div className="min-w-0">
-                          <div
-                            className={`text-xs font-medium truncate ${
-                              mod.enabled ? "text-zinc-100" : "text-zinc-500 line-through"
+                  <div className="flex flex-wrap gap-2">
+                    {(overviewModsQuery.data ?? []).slice(0, 18).map((mod) => {
+                      const mr = modrinthBySha[mod.sha1?.toLowerCase() ?? ""];
+                      return (
+                        <Tooltip key={mod.path} label={mr?.title || mod.name}>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              mr
+                                ? openResourceProject(mod, "overview")
+                                : setDetailTab("mods")
+                            }
+                            className={`rounded-xl transition hover:scale-105 cursor-pointer ${
+                              mod.enabled ? "" : "opacity-45 grayscale"
                             }`}
                           >
-                            {mod.name}
-                          </div>
-                          {mod.version && (
-                            <div className="text-[10px] font-mono text-zinc-500 truncate">
-                              {mod.version}
-                            </div>
-                          )}
-                        </div>
-                      </button>
-                    ))}
-                    {(overviewModsQuery.data?.length ?? 0) > 9 && (
+                            <ResourceIcon
+                              name={mr?.title || mod.name}
+                              iconUrl={mr?.iconUrl}
+                              iconDataUrl={mod.iconDataUrl}
+                              size={44}
+                            />
+                          </button>
+                        </Tooltip>
+                      );
+                    })}
+                    {(overviewModsQuery.data?.length ?? 0) > 18 && (
                       <button
                         type="button"
                         onClick={() => setDetailTab("mods")}
-                        className="flex items-center justify-center px-2.5 py-2 rounded-xl border border-white/[0.07] bg-white/[0.03] hover:bg-white/[0.07] text-xs font-semibold transition cursor-pointer"
+                        className="w-11 h-11 rounded-xl border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] flex items-center justify-center text-xs font-bold transition cursor-pointer"
                         style={{ color: "var(--accent-400)" }}
+                        title="Показать все моды"
                       >
-                        +{(overviewModsQuery.data?.length ?? 0) - 9} ещё
+                        +{(overviewModsQuery.data?.length ?? 0) - 18}
                       </button>
                     )}
                   </div>
@@ -652,7 +777,7 @@ export function InstanceDetailPage() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => openMarketplaceForInstance(inst.id, "resourcepack")}
+                    onClick={() => openEmbeddedStore("resourcepacks")}
                     className="btn-luminous px-3 py-1.5 text-[11px]"
                   >
                     <Download className="w-3 h-3" />
@@ -660,7 +785,10 @@ export function InstanceDetailPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTab("resourcepacks")}
+                    onClick={() => {
+                      setStoreTabOpen(null);
+                      setDetailTab("resourcepacks");
+                    }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
                   >
                     <Settings2 className="w-3 h-3" />
@@ -675,15 +803,29 @@ export function InstanceDetailPage() {
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {(overviewPacksQuery.data ?? []).slice(0, 6).map((rp) => (
-                    <span
-                      key={rp.path}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/[0.07] bg-black/35 text-xs text-zinc-200 max-w-[200px] truncate"
-                    >
-                      <Package className="w-3 h-3 text-zinc-400 shrink-0" />
-                      <span className="truncate">{rp.name}</span>
-                    </span>
-                  ))}
+                  {(overviewPacksQuery.data ?? []).slice(0, 8).map((rp) => {
+                    const mr = modrinthBySha[rp.sha1?.toLowerCase() ?? ""];
+                    return (
+                      <Tooltip key={rp.path} label={mr?.title || rp.name}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mr
+                              ? openResourceProject(rp, "overview")
+                              : setDetailTab("resourcepacks")
+                          }
+                          className="rounded-xl transition hover:scale-105 cursor-pointer"
+                        >
+                          <ResourceIcon
+                            name={mr?.title || rp.name}
+                            iconUrl={mr?.iconUrl}
+                            iconDataUrl={rp.iconDataUrl}
+                            size={44}
+                          />
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -710,7 +852,7 @@ export function InstanceDetailPage() {
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => openMarketplaceForInstance(inst.id, "shader")}
+                    onClick={() => openEmbeddedStore("shaderpacks")}
                     className="btn-luminous px-3 py-1.5 text-[11px]"
                   >
                     <Download className="w-3 h-3" />
@@ -718,7 +860,10 @@ export function InstanceDetailPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setDetailTab("shaderpacks")}
+                    onClick={() => {
+                      setStoreTabOpen(null);
+                      setDetailTab("shaderpacks");
+                    }}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-[11px] font-semibold text-zinc-200 transition cursor-pointer"
                   >
                     <Settings2 className="w-3 h-3" />
@@ -733,15 +878,29 @@ export function InstanceDetailPage() {
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-2">
-                  {(overviewShadersQuery.data ?? []).slice(0, 6).map((sh) => (
-                    <span
-                      key={sh.path}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-white/[0.07] bg-black/35 text-xs text-zinc-200 max-w-[200px] truncate"
-                    >
-                      <Sparkles className="w-3 h-3 text-zinc-400 shrink-0" />
-                      <span className="truncate">{sh.name}</span>
-                    </span>
-                  ))}
+                  {(overviewShadersQuery.data ?? []).slice(0, 8).map((sh) => {
+                    const mr = modrinthBySha[sh.sha1?.toLowerCase() ?? ""];
+                    return (
+                      <Tooltip key={sh.path} label={mr?.title || sh.name}>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            mr
+                              ? openResourceProject(sh, "overview")
+                              : setDetailTab("shaderpacks")
+                          }
+                          className="rounded-xl transition hover:scale-105 cursor-pointer"
+                        >
+                          <ResourceIcon
+                            name={mr?.title || sh.name}
+                            iconUrl={mr?.iconUrl}
+                            iconDataUrl={sh.iconDataUrl}
+                            size={44}
+                          />
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -782,11 +941,11 @@ export function InstanceDetailPage() {
               </div>
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
-                {(screenshotsQuery.data ?? []).slice(0, 6).map((sc) => (
+                {(screenshotsQuery.data ?? []).slice(0, 6).map((sc, idx) => (
                   <button
                     key={sc.path}
                     type="button"
-                    onClick={() => setOverviewLightboxUrl(sc.dataUrl)}
+                    onClick={() => setLightboxIdx(idx)}
                     className="group aspect-video rounded-xl overflow-hidden border border-white/10 bg-black/50 cursor-pointer"
                   >
                     <img
@@ -830,136 +989,213 @@ export function InstanceDetailPage() {
               </button>
             </div>
           </div>
-
-          {/* Overview screenshot lightbox */}
-          {overviewLightboxUrl && (
-            <div
-              className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-6"
-              onClick={() => setOverviewLightboxUrl(null)}
-            >
-              <button
-                type="button"
-                onClick={() => setOverviewLightboxUrl(null)}
-                className="absolute top-5 right-5 p-2.5 rounded-full bg-white/10 text-white hover:bg-white/20 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <img
-                src={overviewLightboxUrl}
-                alt="Screenshot"
-                onClick={(e) => e.stopPropagation()}
-                className="max-w-5xl max-h-[85vh] rounded-2xl border border-white/15 object-contain"
-              />
-            </div>
-          )}
         </div>
       )}
 
-      {/* Mods / Resourcepacks / Shaderpacks */}
-      {activeResourceKind && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-zinc-400">
-              Всего установлено: {resourcesQuery.data?.length ?? 0}
-            </span>
-            <div className="flex items-center gap-2">
-              {detailTab === "mods" && (
-                <button
-                  disabled={updatingMods}
-                  onClick={handleUpdateAllMods}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25 text-xs font-semibold cursor-pointer"
-                >
-                  {updatingMods ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <RefreshCw className="w-3.5 h-3.5" />
-                  )}
-                  Обновить все моды (Modrinth)
-                </button>
-              )}
-              <button
-                onClick={() =>
-                  openMarketplaceForInstance(
-                    inst.id,
-                    detailTab === "resourcepacks"
-                      ? "resourcepack"
-                      : detailTab === "shaderpacks"
-                        ? "shader"
-                        : "mod"
-                  )
-                }
-                className="btn-luminous px-4 py-1.5 text-xs"
-              >
-                + Установить из Маркетплейса
-              </button>
-            </div>
-          </div>
-
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 divide-y divide-zinc-800/80 overflow-hidden">
-            {(resourcesQuery.data ?? []).length === 0 ? (
-              <div className="py-12 text-center text-xs text-zinc-500">
-                Здесь пока пусто. Установите контент из Маркетплейса или положите файлы в папку инстанса.
-              </div>
-            ) : (
-              (resourcesQuery.data ?? []).map((res) => (
-                <div
-                  key={res.path}
-                  className="flex items-center justify-between gap-4 px-4 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-sm font-medium truncate ${
-                          res.enabled ? "text-zinc-100" : "text-zinc-500 line-through"
-                        }`}
+      {/* Mods / Resourcepacks / Shaderpacks (Installed list OR Embedded Store) */}
+      {activeResourceKind &&
+        (storeTabOpen === detailTab ? (
+          <InstanceContentStore
+            instance={inst}
+            kind={activeResourceKind}
+            installed={resourcesQuery.data ?? []}
+            onBackToInstalled={() => setStoreTabOpen(null)}
+          />
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-zinc-400">
+                Всего установлено: {resourcesQuery.data?.length ?? 0}
+              </span>
+              <div className="flex items-center gap-2">
+                {detailTab === "mods" &&
+                  (() => {
+                    const pendingCount = Object.keys(modUpdatesBySha).length;
+                    if (pendingCount > 0) {
+                      return (
+                        <button
+                          disabled={updatingMods}
+                          onClick={handleUpdateAllMods}
+                          className="btn-luminous px-4 py-1.5 text-xs"
+                        >
+                          {updatingMods ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
+                          Обновить ({pendingCount})
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        disabled={checkingModUpdates}
+                        onClick={handleCheckModUpdates}
+                        className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 text-xs font-semibold cursor-pointer"
                       >
-                        {res.name}
-                      </span>
-                      {res.version && (
-                        <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400">
-                          {res.version}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] font-mono text-zinc-500 truncate">
-                      {res.fileName} • {(res.sizeBytes / 1024).toFixed(0)} KB
-                    </div>
-                  </div>
+                        {checkingModUpdates ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5 icon-refresh-hover" />
+                        )}
+                        Проверить обновления
+                      </button>
+                    );
+                  })()}
+                <button
+                  onClick={() => setStoreTabOpen(detailTab)}
+                  className="btn-luminous px-4 py-1.5 text-xs"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  {detailTab === "resourcepacks"
+                    ? "Установить ресурспаки"
+                    : detailTab === "shaderpacks"
+                      ? "Установить шейдеры"
+                      : "Установить моды"}
+                </button>
+              </div>
+            </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={async () => {
-                        await api.toggleResourceEnabled(res.path);
-                        queryClient.invalidateQueries({
-                          queryKey: ["instance-resources", selectedId],
-                        });
+            <div className="obsidian-panel rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
+              {(resourcesQuery.data ?? []).length === 0 ? (
+                <div className="py-14 text-center space-y-3">
+                  <div className="text-xs text-zinc-400">
+                    Здесь пока ничего не установлено.
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setStoreTabOpen(detailTab)}
+                    className="btn-luminous px-5 py-2 text-xs"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    {detailTab === "resourcepacks"
+                      ? "Установить ресурспаки"
+                      : detailTab === "shaderpacks"
+                        ? "Установить шейдеры"
+                        : "Установить моды"}
+                  </button>
+                </div>
+              ) : (
+                (resourcesQuery.data ?? []).map((res) => {
+                  const shaLower = res.sha1?.toLowerCase() ?? "";
+                  const mr = modrinthBySha[shaLower];
+                  const upd = modUpdatesBySha[shaLower];
+                  const displayName = mr?.title || res.name;
+                  const shortDesc =
+                    mr?.description?.trim() || res.description?.trim() || "";
+                  return (
+                    <div
+                      key={res.path}
+                      onClick={() => {
+                        if (mr) openResourceProject(res, detailTab);
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-medium border cursor-pointer ${
-                        res.enabled
-                          ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-300"
-                          : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                      style={
+                        upd
+                          ? {
+                              backgroundColor: "rgba(var(--accent-rgb), 0.08)",
+                              boxShadow:
+                                "inset 3px 0 0 var(--accent-400)",
+                            }
+                          : undefined
+                      }
+                      className={`flex items-center justify-between gap-4 px-4 py-3 transition ${
+                        mr ? "hover:bg-white/[0.03] cursor-pointer" : ""
                       }`}
                     >
-                      {res.enabled ? "Вкл" : "Выкл"}
-                    </button>
-                    <button
-                      onClick={async () => {
-                        await api.deleteInstanceResource(res.path);
-                        queryClient.invalidateQueries({
-                          queryKey: ["instance-resources", selectedId],
-                        });
-                      }}
-                      className="p-1.5 rounded-lg border border-zinc-800 text-zinc-400 hover:text-red-400 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <ResourceIcon
+                          name={displayName}
+                          iconUrl={mr?.iconUrl}
+                          iconDataUrl={res.iconDataUrl}
+                          size={42}
+                          className={res.enabled ? "" : "opacity-45 grayscale"}
+                        />
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`text-sm font-semibold truncate ${
+                                res.enabled
+                                  ? "text-zinc-100"
+                                  : "text-zinc-500 line-through"
+                              }`}
+                            >
+                              {displayName}
+                            </span>
+                            {res.version && (
+                              <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-white/[0.07] text-zinc-400">
+                                {res.version}
+                              </span>
+                            )}
+                            {upd && (
+                              <span className="glow-pill glow-pill-accent !py-0 !px-2 !text-[10px] font-mono">
+                                → {upd.latestVersionNumber}
+                              </span>
+                            )}
+                            {mr && (
+                              <ExternalLink className="w-3 h-3 text-zinc-500 shrink-0" />
+                            )}
+                          </div>
+                          {shortDesc ? (
+                            <p className="text-xs text-zinc-400 truncate max-w-2xl">
+                              {shortDesc}
+                            </p>
+                          ) : (
+                            <div className="text-[11px] font-mono text-zinc-500 truncate">
+                              {res.fileName} • {(res.sizeBytes / 1024).toFixed(0)} KB
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center gap-3 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {upd && (
+                          <button
+                            type="button"
+                            disabled={updatingSingleModSha === shaLower}
+                            onClick={() => handleUpdateSingleMod(upd)}
+                            className="btn-luminous px-3 py-1 text-[11px]"
+                          >
+                            {updatingSingleModSha === shaLower ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Download className="w-3 h-3" />
+                            )}
+                            Обновить
+                          </button>
+                        )}
+                        <Switch
+                          checked={res.enabled}
+                          onChange={async () => {
+                            await api.toggleResourceEnabled(res.path);
+                            queryClient.invalidateQueries({
+                              queryKey: ["instance-resources", selectedId],
+                            });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.deleteInstanceResource(res.path);
+                            queryClient.invalidateQueries({
+                              queryKey: ["instance-resources", selectedId],
+                            });
+                          }}
+                          className="p-1.5 rounded-lg border border-white/10 text-zinc-400 hover:text-red-400 cursor-pointer"
+                          title="Удалить"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        ))}
 
       {/* Worlds */}
       {detailTab === "worlds" && (
@@ -1034,23 +1270,30 @@ export function InstanceDetailPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {(screenshotsQuery.data ?? []).map((shot) => (
+              {(screenshotsQuery.data ?? []).map((shot, idx) => (
                 <div
                   key={shot.path}
-                  className="rounded-2xl border border-zinc-800 bg-zinc-900/60 overflow-hidden"
+                  className="group obsidian-panel rounded-2xl overflow-hidden hover:border-white/20 transition"
                 >
-                  <img
-                    src={shot.dataUrl}
-                    alt={shot.fileName}
-                    className="w-full h-44 object-cover"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIdx(idx)}
+                    className="w-full block overflow-hidden cursor-pointer"
+                  >
+                    <img
+                      src={shot.dataUrl}
+                      alt={shot.fileName}
+                      className="w-full h-44 object-cover group-hover:scale-105 transition duration-300"
+                    />
+                  </button>
                   <div className="px-3 py-2 flex items-center justify-between text-xs">
                     <span className="font-mono text-zinc-300 truncate">
                       {shot.fileName}
                     </span>
                     <button
                       onClick={() => api.openPathInExplorer(shot.path)}
-                      className="text-emerald-400 hover:text-emerald-300 shrink-0 cursor-pointer"
+                      className="hover:underline shrink-0 cursor-pointer"
+                      style={{ color: "var(--accent-400)" }}
                     >
                       Открыть
                     </button>
@@ -1060,6 +1303,19 @@ export function InstanceDetailPage() {
             </div>
           )}
         </div>
+      )}
+
+      {/* Portaled Screenshot Lightbox (above all UI, Prev/Next + Zoom) */}
+      {lightboxIdx !== null && (screenshotsQuery.data?.length ?? 0) > 0 && (
+        <ScreenshotLightbox
+          images={(screenshotsQuery.data ?? []).map((s) => ({
+            url: s.dataUrl,
+            title: s.fileName,
+          }))}
+          index={lightboxIdx}
+          onChangeIndex={setLightboxIdx}
+          onClose={() => setLightboxIdx(null)}
+        />
       )}
 
       {/* Configs editor */}
