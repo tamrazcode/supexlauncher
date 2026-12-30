@@ -22,7 +22,7 @@
 - **GitHub репозиторий**: `https://github.com/tamrazcode/supexlauncher`
 - **Microsoft OAuth2 App ID**: `052bbcf4-5c9a-4fed-9045-3585a5fa9a14` (Personal MSA `/consumers`, Device Code Flow + автоматический refresh).
 - **Фирменный кастомный установщик**: `installer/` (`supex-setup`, Tauri v2 без стандартных рамок Windows, тёмно-изумрудный дизайн Supex, выбор папки установки, проверка Java 8/17/21, создание ярлыков и регистрация в Windows Uninstall, скачивание/установка `supex.exe`).
-- **CI/CD релизов**: `.github/workflows/release.yml` при пуше тега `v*` собирает и публикует `Supex-Setup.exe` и `supex.exe` в GitHub Releases.
+- **CI/CD и публикация релизов**: Всегда собирать релизные бинарники локально (`pnpm build`, `cargo build --release --features custom-protocol --manifest-path src-tauri/Cargo.toml` и `installer/src-tauri/Cargo.toml`) и заливать `Supex-Setup.exe` + `supex.exe` в GitHub Releases через `gh release`. `.github/workflows/release.yml` остаётся как резервный workflow.
 - **Автообновление**: `src-tauri/src/updater/mod.rs` проверяет `tamrazcode/supexlauncher/releases/latest`, показывает `UpdateBanner` в UI и скачивает/запускает новую версию в 1 клик.
 - **Backend**: **Tauri v2 + Rust** (`tokio`, `reqwest`, `rusqlite` bundled, `keyring`, `serde`, `sha1`, `sha2`, `md-5`, `zip`, `flate2`, `tar`, `uuid`, `thiserror`, `tracing`, `directories`, `sysinfo`, `futures-util`, `chrono`, `regex`, `base64`).
 - **Frontend**: **React 19 + TypeScript + Vite 6 + Tailwind CSS v4** (`zustand`, `@tanstack/react-query`, `@tanstack/react-virtual`, `skinview3d`, `lucide-react`, `pnpm`).
