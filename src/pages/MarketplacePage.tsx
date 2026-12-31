@@ -82,6 +82,17 @@ export function MarketplacePage() {
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [sort, setSort] = useState("downloads");
+
+  // Live debounced search as the user types (no Enter required)
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === submittedQuery) return;
+    const timer = window.setTimeout(() => {
+      setSubmittedQuery(trimmed);
+      setPage(1);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [query, submittedQuery]);
   const [selectedLoader, setSelectedLoader] = useState<string>("");
   const [selectedMcVersion, setSelectedMcVersion] = useState<string>("");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);

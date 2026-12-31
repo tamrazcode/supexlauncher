@@ -70,9 +70,12 @@ export function applyThemeAndAccent(theme: string, accentColor: string) {
   api.setAppAccentIcon(accentColor).catch(() => {});
 }
 
+let activeWaveRaf = 0;
+
 /**
- * Smooth radial color wave radiating from the clicked button center across the whole canvas,
- * then smoothly fading out from that exact same button center.
+ * Single seamless color wave from click origin (x, y):
+ * 1) Color fills outward from (x, y) while switching theme underneath;
+ * 2) Immediately dissolves outward from the exact same (x, y) with zero flash or second fill.
  */
 export function applyThemeWithWave(
   theme: string,
@@ -87,82 +90,85 @@ export function applyThemeWithWave(
   );
   const [, , rgb] = ACCENT_MAP[accentColor] ?? ACCENT_MAP.emerald;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const doc = document as Document & {
-    startViewTransition?: (cb: () => void) => { ready: Promise<void> };
-  };
 
-  if (reduceMotion || typeof doc.startViewTransition !== "function") {
+  if (activeWaveRaf) {
+    cancelAnimationFrame(activeWaveRaf);
+    activeWaveRaf = 0;
+  }
+  document.getElementById("supex-theme-wash")?.remove();
+
+  if (reduceMotion) {
     applyThemeAndAccent(theme, accentColor);
     return;
   }
 
-  const transition = doc.startViewTransition(() => {
-    applyThemeAndAccent(theme, accentColor);
-  });
+  const expandMs = 340;
+  const dissolveMs = 420;
+  const feather = 140;
 
-  transition.ready
-    .then(() => {
-      const expandMs = 560;
-      const dissolveMs = 640;
-      const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const wash = document.createElement("div");
+  wash.id = "supex-theme-wash";
+  wash.style.cssText = `
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 99998;
+    background: rgba(${rgb}, 0.24);
+    will-change: mask-image, -webkit-mask-image;
+  `;
+  document.body.appendChild(wash);
 
-      // 1. Reveal the newly themed UI smoothly from the button center outward
-      document.documentElement.animate(
-        {
-          clipPath: [
-            `circle(0px at ${x}px ${y}px)`,
-            `circle(${endRadius}px at ${x}px ${y}px)`,
-          ],
-        },
-        {
-          duration: expandMs,
-          easing,
-          pseudoElement: "::view-transition-new(root)",
-        }
-      );
+  let themeApplied = false;
+  const start = performance.now();
 
-      // 2. Full-canvas tinted color wave that expands from (x, y) and then fades out from (x, y)
-      document.getElementById("supex-theme-wash")?.remove();
-      const wash = document.createElement("div");
-      wash.id = "supex-theme-wash";
-      wash.style.cssText = `
-        position: fixed;
-        inset: 0;
-        pointer-events: none;
-        z-index: 99998;
-        background: radial-gradient(circle at ${x}px ${y}px, rgba(${rgb}, 0.24) 0%, rgba(${rgb}, 0.14) 55%, rgba(${rgb}, 0.06) 100%);
-      `;
-      document.body.appendChild(wash);
+  const tick = (now: number) => {
+    if (!wash.isConnected) return;
+    const elapsed = now - start;
 
-      const expandAnim = wash.animate(
-        [
-          { clipPath: `circle(0px at ${x}px ${y}px)`, opacity: 0.95 },
-          { clipPath: `circle(${endRadius}px at ${x}px ${y}px)`, opacity: 0.85 },
-        ],
-        { duration: expandMs, easing, fill: "forwards" }
-      );
+    if (elapsed < expandMs) {
+      // Phase 1: fill outward from (x, y)
+      const t = elapsed / expandMs;
+      const eased = 1 - Math.pow(1 - t, 3);
+      const outerR = eased * (endRadius + feather);
+      const solidEdge = Math.max(0, outerR - feather);
+      const mask = `radial-gradient(circle at ${x}px ${y}px, #000 ${solidEdge.toFixed(1)}px, transparent ${outerR.toFixed(1)}px)`;
+      wash.style.webkitMaskImage = mask;
+      wash.style.maskImage = mask;
 
-      expandAnim.onfinish = () => {
-        if (!wash.isConnected) return;
-        const start = performance.now();
-        const step = (now: number) => {
-          if (!wash.isConnected) return;
-          const t = Math.min(1, (now - start) / dissolveMs);
-          const eased = 1 - Math.pow(1 - t, 3);
-          const innerR = eased * endRadius * 1.15;
-          const fade = 1 - eased;
-          wash.style.background = `radial-gradient(circle at ${x}px ${y}px, transparent ${innerR}px, rgba(${rgb}, ${(0.22 * fade).toFixed(3)}) ${innerR + 220}px)`;
-          wash.style.opacity = String(fade);
-          if (t < 1) {
-            requestAnimationFrame(step);
-          } else {
-            wash.remove();
-          }
-        };
-        requestAnimationFrame(step);
-      };
-    })
-    .catch(() => {});
+      // Switch theme cleanly once the wave covers the viewport center
+      if (!themeApplied && t >= 0.65) {
+        themeApplied = true;
+        applyThemeAndAccent(theme, accentColor);
+      }
+
+      activeWaveRaf = requestAnimationFrame(tick);
+      return;
+    }
+
+    if (!themeApplied) {
+      themeApplied = true;
+      applyThemeAndAccent(theme, accentColor);
+    }
+
+    // Phase 2: dissolve immediately from the exact same (x, y) outward
+    const dissolveT = Math.min(1, (elapsed - expandMs) / dissolveMs);
+    const eased = 1 - Math.pow(1 - dissolveT, 3);
+    // Starts at -feather (so innerR + feather == 0 -> 100% solid, zero seam/flash)
+    const innerR = -feather + eased * (endRadius + feather * 2);
+    const opaqueEdge = innerR + feather;
+    const mask = `radial-gradient(circle at ${x}px ${y}px, transparent ${Math.max(0, innerR).toFixed(1)}px, #000 ${Math.max(0, opaqueEdge).toFixed(1)}px)`;
+    wash.style.webkitMaskImage = mask;
+    wash.style.maskImage = mask;
+
+    if (dissolveT < 1) {
+      activeWaveRaf = requestAnimationFrame(tick);
+    } else {
+      activeWaveRaf = 0;
+      wash.remove();
+    }
+  };
+
+  activeWaveRaf = requestAnimationFrame(tick);
 }
 
 export function AppShell({ children }: { children: ReactNode }) {

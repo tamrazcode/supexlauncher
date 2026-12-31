@@ -77,6 +77,17 @@ export function InstanceContentStore({
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [sort, setSort] = useState("relevance");
+
+  // Live debounced search as the user types (no Enter required)
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed === submittedQuery) return;
+    const timer = window.setTimeout(() => {
+      setSubmittedQuery(trimmed);
+      setPage(1);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [query, submittedQuery]);
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [page, setPage] = useState(1);
