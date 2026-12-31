@@ -89,16 +89,28 @@ pub fn analyze_crash_log(log_text: &str) -> CrashAnalysis {
     }
 }
 
-/// Redacts access tokens and user profile paths before uploading logs externally.
+/// Redacts access tokens, bearer headers, and user profile paths before uploading logs externally.
 pub fn redact_sensitive_log_data(raw: &str) -> String {
-    let mut cleaned = raw.to_string();
-    if let Ok(tok_re) = Regex::new(r"(?i)(--accessToken\s+)\S+") {
-        cleaned = tok_re.replace_all(&cleaned, "${1}[REDACTED]").to_string();
-    }
-    if let Ok(win_user_re) = Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\]+") {
-        cleaned = win_user_re.replace_all(&cleaned, "${1}<USER>").to_string();
-    }
-    cleaned
+    use std::sync::OnceLock;
+    static TOK_RE: OnceLock<Regex> = OnceLock::new();
+    static SESSION_RE: OnceLock<Regex> = OnceLock::new();
+    static BEARER_RE: OnceLock<Regex> = OnceLock::new();
+    static WIN_USER_RE: OnceLock<Regex> = OnceLock::new();
+    static UNIX_USER_RE: OnceLock<Regex> = OnceLock::new();
+
+    let tok_re = TOK_RE.get_or_init(|| Regex::new(r"(?i)(--accessToken(?:=|\s+))\S+").unwrap());
+    let session_re =
+        SESSION_RE.get_or_init(|| Regex::new(r"(?i)(token:)[^:\s]+(:[0-9a-f-]+)").unwrap());
+    let bearer_re = BEARER_RE.get_or_init(|| Regex::new(r"(?i)(Bearer\s+)\S+").unwrap());
+    let win_user_re = WIN_USER_RE.get_or_init(|| Regex::new(r"(?i)([A-Z]:\\Users\\)[^\\\s]+").unwrap());
+    let unix_user_re =
+        UNIX_USER_RE.get_or_init(|| Regex::new(r"(/(?:Users|home)/)[^/\s]+").unwrap());
+
+    let c1 = tok_re.replace_all(raw, "${1}[REDACTED]");
+    let c2 = session_re.replace_all(&c1, "${1}[REDACTED]${2}");
+    let c3 = bearer_re.replace_all(&c2, "${1}[REDACTED]");
+    let c4 = win_user_re.replace_all(&c3, "${1}<USER>");
+    unix_user_re.replace_all(&c4, "${1}<USER>").into_owned()
 }
 
 /// Uploads sanitized log content to `https://api.mclo.gs/1/log`.

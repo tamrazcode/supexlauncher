@@ -115,9 +115,18 @@ pub fn resources_pool_dir(paths: &LauncherPaths) -> PathBuf {
     paths.root.join("resources")
 }
 
+pub fn is_valid_sha1(sha1: &str) -> bool {
+    sha1.len() == 40 && sha1.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 pub fn cas_object_path(paths: &LauncherPaths, sha1: &str) -> PathBuf {
-    let prefix = &sha1[0..2.min(sha1.len())];
-    resources_pool_dir(paths).join(prefix).join(sha1)
+    let clean: String = sha1
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .collect::<String>()
+        .to_lowercase();
+    let prefix = if clean.len() >= 2 { &clean[0..2] } else { "00" };
+    resources_pool_dir(paths).join(prefix).join(if clean.is_empty() { "invalid" } else { &clean })
 }
 
 pub fn compute_file_sha1(path: &Path) -> AppResult<String> {
@@ -148,7 +157,7 @@ pub fn hardlink_or_copy(src: &Path, dst: &Path) -> AppResult<()> {
     Ok(())
 }
 
-/// Stores a file into the global CAS pool (`<DataRoot>/resources/<hh>/<sha1>`) and returns `(sha1, pool_path)`.
+/// Stores a file into the global CAS pool (`<DataRoot>/resources/<hh>/<sha1>`) atomically and returns `(sha1, pool_path)`.
 pub fn store_in_cas(paths: &LauncherPaths, src_file: &Path) -> AppResult<(String, PathBuf)> {
     let sha1 = compute_file_sha1(src_file)?;
     let pool_path = cas_object_path(paths, &sha1);
@@ -156,7 +165,18 @@ pub fn store_in_cas(paths: &LauncherPaths, src_file: &Path) -> AppResult<(String
         if let Some(parent) = pool_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::copy(src_file, &pool_path)?;
+        let tmp_path = pool_path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
+        if let Err(e) = fs::copy(src_file, &tmp_path) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(e.into());
+        }
+        if fs::rename(&tmp_path, &pool_path).is_err() {
+            // Another thread/process may have stored the identical hash concurrently
+            let _ = fs::remove_file(&tmp_path);
+            if !pool_path.is_file() {
+                fs::copy(src_file, &pool_path)?;
+            }
+        }
     }
     Ok((sha1, pool_path))
 }
@@ -448,12 +468,52 @@ pub fn list_instance_resources(
     Ok(out)
 }
 
-/// Toggles `.jar` <-> `.jar.disabled` (or `.zip` <-> `.zip.disabled`).
-pub fn toggle_resource_enabled(path_str: &str) -> AppResult<String> {
+fn validate_resource_path(paths: &LauncherPaths, path_str: &str) -> AppResult<PathBuf> {
     let path = PathBuf::from(path_str);
     if !path.is_file() {
         return Err(AppError::NotFound(format!("Resource not found: {}", path_str)));
     }
+    let canon_target = fs::canonicalize(&path)?;
+    let canon_root = fs::canonicalize(paths.instances_dir())?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err(AppError::Security(
+            "Resource path must reside inside the Supex instances directory".into(),
+        ));
+    }
+    let parent_name = canon_target
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    if !matches!(
+        parent_name.as_str(),
+        "mods" | "plugins" | "resourcepacks" | "shaderpacks" | "datapacks"
+    ) {
+        return Err(AppError::Security(
+            "Resource must be inside a recognized resource folder".into(),
+        ));
+    }
+    let file_name_low = canon_target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    if !(file_name_low.ends_with(".jar")
+        || file_name_low.ends_with(".zip")
+        || file_name_low.ends_with(".jar.disabled")
+        || file_name_low.ends_with(".zip.disabled"))
+    {
+        return Err(AppError::Security(
+            "Only .jar and .zip resource files can be modified".into(),
+        ));
+    }
+    Ok(canon_target)
+}
+
+/// Toggles `.jar` <-> `.jar.disabled` (or `.zip` <-> `.zip.disabled`).
+pub fn toggle_resource_enabled(paths: &LauncherPaths, path_str: &str) -> AppResult<String> {
+    let path = validate_resource_path(paths, path_str)?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -469,11 +529,9 @@ pub fn toggle_resource_enabled(path_str: &str) -> AppResult<String> {
     Ok(next_path.to_string_lossy().to_string())
 }
 
-pub fn delete_resource(path_str: &str) -> AppResult<()> {
-    let path = Path::new(path_str);
-    if path.is_file() {
-        fs::remove_file(path)?;
-    }
+pub fn delete_resource(paths: &LauncherPaths, path_str: &str) -> AppResult<()> {
+    let path = validate_resource_path(paths, path_str)?;
+    fs::remove_file(path)?;
     Ok(())
 }
 
@@ -524,7 +582,8 @@ pub fn create_mod_snapshot(
         }
     }
     let now = chrono::Utc::now().timestamp();
-    let id = format!("snap-{}", now);
+    let suffix = &uuid::Uuid::new_v4().simple().to_string()[..6];
+    let id = format!("snap-{}-{}", chrono::Utc::now().timestamp_millis(), suffix);
     let snap = ModSnapshot {
         id: id.clone(),
         label: if label.trim().is_empty() {
@@ -592,6 +651,16 @@ pub fn restore_mod_snapshot(
 
     let mut restored = 0usize;
     for item in &snap.files {
+        if !is_valid_sha1(&item.sha1) {
+            continue;
+        }
+        if item.file_name.is_empty()
+            || item.file_name.contains("..")
+            || item.file_name.contains('/')
+            || item.file_name.contains('\\')
+        {
+            continue;
+        }
         let pool_path = cas_object_path(paths, &item.sha1);
         if pool_path.is_file() {
             let target = mods_dir.join(&item.file_name);

@@ -312,14 +312,20 @@ async fn exchange_ms_token_for_minecraft(
         .await?;
 
     if !xsts_resp.status().is_success() {
+        let status = xsts_resp.status();
         let err_body: XstsErrorBody = xsts_resp.json().await.unwrap_or(XstsErrorBody {
             x_err: None,
             message: None,
         });
-        return Err(AppError::Validation(explain_xsts_error(
+        let msg = explain_xsts_error(err_body.x_err, err_body.message.as_deref());
+        let is_permanent_account_error = matches!(
             err_body.x_err,
-            err_body.message.as_deref(),
-        )));
+            Some(2148916233 | 2148916235 | 2148916236 | 2148916237 | 2148916238)
+        );
+        if is_permanent_account_error || status == reqwest::StatusCode::UNAUTHORIZED {
+            return Err(AppError::Validation(msg));
+        }
+        return Err(AppError::Other(msg));
     }
 
     let xsts: XboxAuthResponse = xsts_resp.json().await?;

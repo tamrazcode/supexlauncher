@@ -226,7 +226,7 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
     .env("DISPLAY", "1")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    .stderr(Stdio::null());
 
     #[cfg(windows)]
     {
@@ -440,6 +440,22 @@ pub async fn start_p2p_tunnel(
     relay_host: Option<String>,
 ) -> AppResult<P2pTunnelInfo> {
     stop_p2p_tunnel();
+
+    // Verify that a Minecraft LAN world or local server is actually listening on local_port
+    let local_ok = tokio::time::timeout(
+        Duration::from_millis(1200),
+        TcpStream::connect(("127.0.0.1", local_port)),
+    )
+    .await
+    .map(|r| r.is_ok())
+    .unwrap_or(false);
+    if !local_ok {
+        return Err(AppError::Validation(format!(
+            "На порту {} сейчас нет запущенного мира или сервера. Откройте мир для сети в Minecraft (Esc → Открыть для сети), нажмите «Найти порт» или впишите порт из чата игры.",
+            local_port
+        )));
+    }
+
     let custom = relay_host
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
@@ -508,9 +524,11 @@ pub async fn join_p2p_room(
                 }
                 accepted = listener.accept() => {
                     let Ok((mut client_sock, _)) = accepted else { break };
+                    let _ = client_sock.set_nodelay(true);
                     let target = remote_address.clone();
                     tokio::spawn(async move {
                         if let Ok(mut upstream) = TcpStream::connect(&target).await {
+                            let _ = upstream.set_nodelay(true);
                             let _ = tokio::io::copy_bidirectional(&mut client_sock, &mut upstream).await;
                         }
                     });

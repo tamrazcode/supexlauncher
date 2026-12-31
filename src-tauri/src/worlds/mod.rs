@@ -267,16 +267,40 @@ pub fn list_all_screenshots(
     Ok(out)
 }
 
-pub fn copy_image_to_clipboard(path_str: &str) -> AppResult<()> {
+fn validate_screenshot_path(paths: &LauncherPaths, path_str: &str) -> AppResult<PathBuf> {
     let p = Path::new(path_str);
     if !p.is_file() {
         return Err(AppError::NotFound("Screenshot file not found".into()));
     }
+    let canon_target = fs::canonicalize(p)?;
+    let canon_root = fs::canonicalize(paths.instances_dir())?;
+    if !canon_target.starts_with(&canon_root) {
+        return Err(AppError::Security(
+            "Screenshot must reside inside the Supex instances directory".into(),
+        ));
+    }
+    let ext = canon_target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase());
+    if !matches!(ext.as_deref(), Some("png") | Some("jpg") | Some("jpeg") | Some("webp")) {
+        return Err(AppError::Security("Only image files are allowed".into()));
+    }
+    const MAX_SCREENSHOT_BYTES: u64 = 50 * 1024 * 1024;
+    if fs::metadata(&canon_target)?.len() > MAX_SCREENSHOT_BYTES {
+        return Err(AppError::Validation("Screenshot is too large (max 50 MB)".into()));
+    }
+    Ok(canon_target)
+}
+
+pub fn copy_image_to_clipboard(paths: &LauncherPaths, path_str: &str) -> AppResult<()> {
+    let canon = validate_screenshot_path(paths, path_str)?;
+    let safe_str = canon.to_string_lossy().to_string();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let esc = path_str.replace('\'', "''");
+        let esc = safe_str.replace('\'', "''");
         let script = format!(
             "Add-Type -AssemblyName System.Windows.Forms; \
              Add-Type -AssemblyName System.Drawing; \
@@ -295,22 +319,24 @@ pub fn copy_image_to_clipboard(path_str: &str) -> AppResult<()> {
             ));
         }
     }
+    #[cfg(not(windows))]
+    {
+        let _ = safe_str;
+    }
     Ok(())
 }
 
 pub async fn upload_screenshot_to_catbox(
+    paths: &LauncherPaths,
     client: &reqwest::Client,
     path_str: &str,
 ) -> AppResult<String> {
-    let p = Path::new(path_str);
-    if !p.is_file() {
-        return Err(AppError::NotFound("Screenshot file not found".into()));
-    }
+    let p = validate_screenshot_path(paths, path_str)?;
     let file_name = p
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "screenshot.png".to_string());
-    let bytes = fs::read(p)?;
+    let bytes = fs::read(&p)?;
 
     // 1. Primary: freeimage.host (direct CDN https://iili.io/... works globally without VPN)
     if let Ok(part) = reqwest::multipart::Part::bytes(bytes.clone())
@@ -550,9 +576,23 @@ fn extract_motd_text(val: &serde_json::Value) -> String {
 /// Performs an async Minecraft Server List Ping (SLP) against `host[:port]` (default port 25565).
 pub async fn ping_minecraft_server(address: &str) -> ServerPingResult {
     let trimmed = address.trim();
-    let (host, port) = match trimmed.rsplit_once(':') {
-        Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(25565)),
-        None => (trimmed.to_string(), 25565),
+    let (host, port) = if let Some(rest) = trimmed.strip_prefix('[') {
+        if let Some((h, after)) = rest.split_once(']') {
+            let p = after
+                .strip_prefix(':')
+                .and_then(|s| s.parse::<u16>().ok())
+                .unwrap_or(25565);
+            (h.to_string(), p)
+        } else {
+            (trimmed.to_string(), 25565)
+        }
+    } else if trimmed.matches(':').count() == 1 {
+        match trimmed.rsplit_once(':') {
+            Some((h, p)) => (h.to_string(), p.parse::<u16>().unwrap_or(25565)),
+            None => (trimmed.to_string(), 25565),
+        }
+    } else {
+        (trimmed.to_string(), 25565)
     };
 
     let offline = |msg: &str| ServerPingResult {

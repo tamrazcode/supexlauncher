@@ -217,15 +217,28 @@ pub fn open_path_in_explorer(path: String) -> AppResult<()> {
     }
     #[cfg(windows)]
     {
-        Command::new("explorer").arg(&path).spawn()?;
+        if target.is_file() {
+            Command::new("explorer").arg(format!("/select,{}", path)).spawn()?;
+        } else {
+            Command::new("explorer").arg(&path).spawn()?;
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg(&path).spawn()?;
+        if target.is_file() {
+            Command::new("open").args(["-R", &path]).spawn()?;
+        } else {
+            Command::new("open").arg(&path).spawn()?;
+        }
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("xdg-open").arg(&path).spawn()?;
+        let open_target = if target.is_file() {
+            target.parent().unwrap_or(target)
+        } else {
+            target
+        };
+        Command::new("xdg-open").arg(open_target).spawn()?;
     }
     Ok(())
 }
@@ -398,8 +411,8 @@ pub fn copy_text_to_clipboard(text: String) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub fn copy_image_to_clipboard(path: String) -> AppResult<()> {
-    worlds::copy_image_to_clipboard(&path)
+pub fn copy_image_to_clipboard(state: State<'_, AppState>, path: String) -> AppResult<()> {
+    worlds::copy_image_to_clipboard(&state.paths, &path)
 }
 
 #[tauri::command]
@@ -407,7 +420,7 @@ pub async fn upload_screenshot_to_catbox(
     state: State<'_, AppState>,
     path: String,
 ) -> AppResult<String> {
-    worlds::upload_screenshot_to_catbox(state.downloader.client(), &path).await
+    worlds::upload_screenshot_to_catbox(&state.paths, state.downloader.client(), &path).await
 }
 
 #[tauri::command]
@@ -946,7 +959,7 @@ pub async fn list_instance_resources(
     instance_id: String,
     kind: ResourceKind,
 ) -> AppResult<Vec<InstalledResource>> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     tokio::task::spawn_blocking(move || storage::list_instance_resources(&dir, kind))
         .await
         .map_err(|e| AppError::Other(e.to_string()))?
@@ -989,18 +1002,18 @@ pub fn import_instance_resource(
     file_path: String,
     kind: Option<ResourceKind>,
 ) -> AppResult<InstalledResource> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     storage::import_resource_to_instance(&state.paths, &dir, Path::new(&file_path), kind)
 }
 
 #[tauri::command]
-pub fn toggle_resource_enabled(path: String) -> AppResult<String> {
-    storage::toggle_resource_enabled(&path)
+pub fn toggle_resource_enabled(state: State<'_, AppState>, path: String) -> AppResult<String> {
+    storage::toggle_resource_enabled(&state.paths, &path)
 }
 
 #[tauri::command]
-pub fn delete_instance_resource(path: String) -> AppResult<()> {
-    storage::delete_resource(&path)
+pub fn delete_instance_resource(state: State<'_, AppState>, path: String) -> AppResult<()> {
+    storage::delete_resource(&state.paths, &path)
 }
 
 #[tauri::command]
@@ -1295,7 +1308,7 @@ pub fn list_instance_worlds(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> AppResult<Vec<WorldInfo>> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::list_worlds(&dir)
 }
 
@@ -1305,7 +1318,7 @@ pub fn backup_instance_world(
     instance_id: String,
     folder_name: String,
 ) -> AppResult<String> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::backup_world(&dir, &folder_name)
 }
 
@@ -1315,7 +1328,7 @@ pub fn delete_instance_world(
     instance_id: String,
     folder_name: String,
 ) -> AppResult<()> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::delete_world(&dir, &folder_name)
 }
 
@@ -1324,7 +1337,7 @@ pub async fn list_instance_screenshots(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> AppResult<Vec<ScreenshotInfo>> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     tokio::task::spawn_blocking(move || worlds::list_screenshots(&dir))
         .await
         .map_err(|e| AppError::Other(e.to_string()))?
@@ -1335,7 +1348,7 @@ pub fn read_instance_options(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> AppResult<BTreeMap<String, String>> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::read_options_txt(&dir)
 }
 
@@ -1345,7 +1358,7 @@ pub fn write_instance_options(
     instance_id: String,
     options: BTreeMap<String, String>,
 ) -> AppResult<()> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::write_options_txt(&dir, options)
 }
 
@@ -1354,7 +1367,7 @@ pub fn list_instance_configs(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> AppResult<Vec<String>> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::list_config_files(&dir)
 }
 
@@ -1364,7 +1377,7 @@ pub fn read_instance_config(
     instance_id: String,
     rel_path: String,
 ) -> AppResult<String> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::read_config_file(&dir, &rel_path)
 }
 
@@ -1375,7 +1388,7 @@ pub fn write_instance_config(
     rel_path: String,
     content: String,
 ) -> AppResult<()> {
-    let dir = instances::instance_dir(&state.paths, &instance_id);
+    let dir = instances::instance_dir_checked(&state.paths, &instance_id)?;
     worlds::write_config_file(&dir, &rel_path, &content)
 }
 

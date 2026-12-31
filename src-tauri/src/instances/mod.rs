@@ -119,8 +119,27 @@ pub struct UpdateInstanceRequest {
     pub use_global_jvm_args: Option<bool>,
 }
 
+pub fn validate_instance_id(id: &str) -> AppResult<()> {
+    let trimmed = id.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed == "."
+    {
+        return Err(AppError::Security(format!("Invalid instance id: {}", id)));
+    }
+    Ok(())
+}
+
 pub fn instance_dir(paths: &LauncherPaths, id: &str) -> PathBuf {
     paths.instances_dir().join(id)
+}
+
+pub fn instance_dir_checked(paths: &LauncherPaths, id: &str) -> AppResult<PathBuf> {
+    validate_instance_id(id)?;
+    Ok(paths.instances_dir().join(id))
 }
 
 pub fn ensure_instance_layout(dir: &Path) -> AppResult<()> {
@@ -148,18 +167,25 @@ fn load_icon_data_url(icon_path: &Option<String>) -> Option<String> {
     if !p.is_file() {
         return None;
     }
-    let bytes = fs::read(p).ok()?;
     let mime = match p
         .extension()
         .and_then(|e| e.to_str())
         .map(|s| s.to_lowercase())
         .as_deref()
     {
+        Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
-        _ => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("bmp") => "image/bmp",
+        _ => return None,
     };
+    const MAX_ICON_BYTES: u64 = 10 * 1024 * 1024;
+    if fs::metadata(p).ok()?.len() > MAX_ICON_BYTES {
+        return None;
+    }
+    let bytes = fs::read(p).ok()?;
     Some(format!("data:{};base64,{}", mime, BASE64.encode(bytes)))
 }
 
@@ -396,13 +422,39 @@ pub fn set_instance_icon(
     instance_id: &str,
     icon_value: Option<String>,
 ) -> AppResult<Instance> {
-    let dir = instance_dir(paths, instance_id);
+    let dir = instance_dir_checked(paths, instance_id)?;
     let stored_path = match icon_value {
         None => None,
         Some(ref v) if v.trim().is_empty() => None,
         Some(ref v) if v.starts_with("preset:") => Some(v.clone()),
         Some(ref v) if v.starts_with("data:") => Some(persist_icon_data_url(&dir, v)?),
-        Some(v) => Some(v),
+        Some(v) => {
+            let p = Path::new(&v);
+            if p.is_file() {
+                let ext = p
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_lowercase());
+                if !matches!(
+                    ext.as_deref(),
+                    Some("png") | Some("jpg") | Some("jpeg") | Some("webp") | Some("gif") | Some("ico") | Some("bmp")
+                ) {
+                    return Err(AppError::Validation("Only image files are allowed as icons".into()));
+                }
+                const MAX_ICON_BYTES: u64 = 10 * 1024 * 1024;
+                if fs::metadata(p)?.len() > MAX_ICON_BYTES {
+                    return Err(AppError::Validation("Icon file is too large (max 10 MB)".into()));
+                }
+                fs::create_dir_all(&dir)?;
+                let dst = dir.join(format!("icon.{}", ext.as_deref().unwrap_or("png")));
+                if p.canonicalize().ok() != dst.canonicalize().ok() {
+                    fs::copy(p, &dst)?;
+                }
+                Some(dst.to_string_lossy().to_string())
+            } else {
+                Some(v)
+            }
+        }
     };
 
     db.with_conn(|conn| {
@@ -413,8 +465,12 @@ pub fn set_instance_icon(
         Ok(())
     })?;
 
-    get_instance(db, paths, instance_id)?
-        .ok_or_else(|| AppError::NotFound(format!("Instance {} not found", instance_id)))
+    let inst = get_instance(db, paths, instance_id)?
+        .ok_or_else(|| AppError::NotFound(format!("Instance {} not found", instance_id)))?;
+    if dir.is_dir() {
+        let _ = atomic_write_json(&dir.join("instance.json"), &inst);
+    }
+    Ok(inst)
 }
 
 pub fn update_instance(
@@ -639,6 +695,55 @@ pub fn clone_instance(
     let src_dir = PathBuf::from(&src.dir_path);
     let dst_dir = PathBuf::from(&created.dir_path);
 
+    // Detach cloned icon from source instance directory if it lives inside src_dir
+    let mut cloned_icon_path = src.icon_path.clone();
+    if let Some(ref icon_p) = src.icon_path {
+        let p = Path::new(icon_p);
+        if p.is_file() && p.starts_with(&src_dir) {
+            if let Some(fname) = p.file_name() {
+                let dst_icon = dst_dir.join(fname);
+                if fs::copy(p, &dst_icon).is_ok() {
+                    cloned_icon_path = Some(dst_icon.to_string_lossy().to_string());
+                }
+            }
+        }
+    }
+
+    // Copy extended instance settings that CreateInstanceRequest doesn't carry
+    let updated = update_instance(
+        db,
+        paths,
+        UpdateInstanceRequest {
+            id: created.id.clone(),
+            name: None,
+            group_name: None,
+            description: None,
+            icon_path: cloned_icon_path,
+            mc_version: None,
+            loader_type: None,
+            loader_version: None,
+            java_path: None,
+            min_memory_mb: None,
+            max_memory_mb: None,
+            jvm_args: None,
+            window_width: None,
+            window_height: None,
+            fullscreen: None,
+            account_id: src.account_id.clone(),
+            tags: Some(src.tags.clone()),
+            jvm_preset: src.jvm_preset.clone(),
+            game_args: Some(src.game_args.clone()),
+            env_vars: Some(src.env_vars.clone()),
+            pre_launch_command: src.pre_launch_command.clone(),
+            post_exit_command: src.post_exit_command.clone(),
+            wrapper_command: src.wrapper_command.clone(),
+            quick_play_type: src.quick_play_type.clone(),
+            quick_play_target: src.quick_play_target.clone(),
+            use_global_memory: Some(src.use_global_memory),
+            use_global_jvm_args: Some(src.use_global_jvm_args),
+        },
+    )?;
+
     if copy_mods {
         let _ = copy_dir_recursive(&src_dir.join("mods"), &dst_dir.join("mods"), true);
     }
@@ -676,7 +781,7 @@ pub fn clone_instance(
         );
     }
 
-    Ok(created)
+    Ok(updated)
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path, prefer_hardlink: bool) -> AppResult<()> {

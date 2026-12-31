@@ -35,10 +35,23 @@ pub fn save_tokens(account_id: &str, tokens: &StoredTokens) -> AppResult<()> {
     let root_entry = Entry::new(SERVICE_NAME, account_id)
         .map_err(|e| AppError::Security(format!("Keyring init failed: {}", e)))?;
 
+    // Check previous chunk count so we can clean up orphaned trailing chunks if count shrinks
+    let prev_chunks: usize = root_entry
+        .get_password()
+        .ok()
+        .and_then(|raw| raw.strip_prefix(CHUNK_MARKER_PREFIX).and_then(|n| n.parse().ok()))
+        .unwrap_or(0);
+
     if chunks.len() <= 1 {
         root_entry
             .set_password(&payload)
             .map_err(|e| AppError::Security(format!("Failed to store credentials securely: {}", e)))?;
+        for idx in 0..prev_chunks {
+            let key = format!("{}:c{}", account_id, idx);
+            if let Ok(entry) = Entry::new(SERVICE_NAME, &key) {
+                let _ = entry.delete_credential();
+            }
+        }
         return Ok(());
     }
 
@@ -57,6 +70,14 @@ pub fn save_tokens(account_id: &str, tokens: &StoredTokens) -> AppResult<()> {
     root_entry
         .set_password(&marker)
         .map_err(|e| AppError::Security(format!("Failed to store credential index: {}", e)))?;
+
+    // Clean up any leftover chunks from a larger previous payload
+    for idx in chunks.len()..prev_chunks {
+        let key = format!("{}:c{}", account_id, idx);
+        if let Ok(entry) = Entry::new(SERVICE_NAME, &key) {
+            let _ = entry.delete_credential();
+        }
+    }
     Ok(())
 }
 
