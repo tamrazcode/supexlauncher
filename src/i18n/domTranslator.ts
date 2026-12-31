@@ -111,23 +111,8 @@ function translateTree(node: Node) {
   for (const child of Array.from(node.childNodes)) translateTree(child);
 }
 
-function ensureObserver() {
-  if (observer || typeof MutationObserver === "undefined" || !document.documentElement) {
-    return;
-  }
-  observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      if (mutation.type === "characterData") {
-        translateTextNode(mutation.target as Text);
-      } else if (mutation.type === "attributes" && mutation.attributeName) {
-        if (ATTR_NAMES.includes(mutation.attributeName)) {
-          translateAttribute(mutation.target as Element, mutation.attributeName);
-        }
-      } else if (mutation.type === "childList") {
-        for (const added of Array.from(mutation.addedNodes)) translateTree(added);
-      }
-    }
-  });
+function observeDocument() {
+  if (!observer || !document.documentElement) return;
   observer.observe(document.documentElement, {
     childList: true,
     subtree: true,
@@ -137,11 +122,41 @@ function ensureObserver() {
   });
 }
 
+function ensureObserver() {
+  if (observer || typeof MutationObserver === "undefined" || !document.documentElement) {
+    return;
+  }
+  observer = new MutationObserver((mutations) => {
+    observer?.disconnect();
+    try {
+      for (const mutation of mutations) {
+        if (mutation.type === "characterData") {
+          translateTextNode(mutation.target as Text);
+        } else if (mutation.type === "attributes" && mutation.attributeName) {
+          if (ATTR_NAMES.includes(mutation.attributeName)) {
+            translateAttribute(mutation.target as Element, mutation.attributeName);
+          }
+        } else if (mutation.type === "childList") {
+          for (const added of Array.from(mutation.addedNodes)) translateTree(added);
+        }
+      }
+    } finally {
+      observeDocument();
+    }
+  });
+  observeDocument();
+}
+
 /** Applies the current locale to the whole DOM and keeps watching for new nodes. */
 export function setDomLocale(locale: string) {
   currentLocale = normalizeLocale(locale);
   if (typeof document === "undefined") return;
   document.documentElement.lang = currentLocale;
-  if (document.body) translateTree(document.body);
-  ensureObserver();
+  observer?.disconnect();
+  try {
+    if (document.body) translateTree(document.body);
+  } finally {
+    if (observer) observeDocument();
+    else ensureObserver();
+  }
 }

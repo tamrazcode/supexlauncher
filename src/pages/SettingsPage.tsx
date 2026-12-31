@@ -637,6 +637,19 @@ export function SettingsPage() {
                     ]}
                     className="w-full"
                   />
+                  {draft.downloadMirror === "custom" && (
+                    <input
+                      value={draft.customMirrorUrl ?? ""}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          customMirrorUrl: e.target.value || null,
+                        })
+                      }
+                      placeholder="https://mirror.example.com"
+                      className="mt-2 w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-white"
+                    />
+                  )}
                 </div>
 
                 <div>

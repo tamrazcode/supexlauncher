@@ -94,7 +94,10 @@ export function UpdateBanner() {
           </div>
           {info.body && (
             <p className="text-xs text-zinc-300 truncate max-w-xl mt-0.5">
-              {info.body.split("\n")[0]}
+              {info.body
+                .split("\n")[0]
+                .replace(/^#+\s*/, "")
+                .replace(/\*\*/g, "")}
             </p>
           )}
         </div>

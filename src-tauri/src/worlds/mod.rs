@@ -10,7 +10,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use zip::{write::SimpleFileOptions, ZipWriter};
 
-use crate::config::atomic_write;
+use crate::config::{atomic_write, LauncherPaths};
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

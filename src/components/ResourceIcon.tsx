@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 /**
  * Generates a crisp 2-letter monogram for mods/resourcepacks/shaders without an icon:
@@ -47,6 +47,9 @@ export function ResourceIcon({
   className = "",
 }: ResourceIconProps) {
   const [imgErr, setImgErr] = useState(false);
+  useEffect(() => {
+    setImgErr(false);
+  }, [iconUrl, iconDataUrl]);
   const src = !imgErr ? iconUrl || iconDataUrl : null;
   const monogram = getResourceMonogram(name);
 

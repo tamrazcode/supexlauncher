@@ -173,20 +173,22 @@ pub async fn download_and_install_update(
     app: &AppHandle,
     downloader: &Downloader,
     paths: &LauncherPaths,
-    info: UpdateInfo,
+    _info: UpdateInfo,
     on_progress: Option<ProgressCallback>,
 ) -> AppResult<PathBuf> {
     // Re-fetch latest release metadata right before downloading so stale UI-cached
-    // asset sizes cannot trigger a false Size Mismatch error.
-    let info = match check_for_updates(downloader.client()).await {
-        Ok(fresh) if fresh.download_url.is_some() => fresh,
-        _ => info,
-    };
+    // asset sizes cannot trigger a false Size Mismatch error and we never trust arbitrary URLs.
+    let info = check_for_updates(downloader.client()).await?;
     let download_url = info.download_url.ok_or_else(|| {
         AppError::NotFound(
             "No update binary found for this OS in the latest GitHub Release".into(),
         )
     })?;
+    if !download_url.starts_with("https://github.com/tamrazcode/supexlauncher/releases/download/") {
+        return Err(AppError::Security(
+            "Refusing to download update from untrusted URL".into(),
+        ));
+    }
     let raw_name = if info.is_direct_binary {
         format!("supex-update-{}.exe", info.latest_version)
     } else {

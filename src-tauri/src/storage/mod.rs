@@ -828,9 +828,9 @@ mod tests {
         assert_eq!(res_a.sha1, res_b.sha1);
 
         // Toggle disable -> enable
-        let disabled = toggle_resource_enabled(&res_a.path).unwrap();
+        let disabled = toggle_resource_enabled(&paths, &res_a.path).unwrap();
         assert!(disabled.ends_with(".disabled"));
-        let enabled = toggle_resource_enabled(&disabled).unwrap();
+        let enabled = toggle_resource_enabled(&paths, &disabled).unwrap();
         assert!(!enabled.ends_with(".disabled"));
 
         // GC should remove nothing while referenced
@@ -838,8 +838,8 @@ mod tests {
         assert_eq!(gc1.removed_files, 0);
 
         // Remove from both instances -> GC frees CAS entry
-        delete_resource(&enabled).unwrap();
-        delete_resource(&res_b.path).unwrap();
+        delete_resource(&paths, &enabled).unwrap();
+        delete_resource(&paths, &res_b.path).unwrap();
         let gc2 = run_garbage_collector(&paths).unwrap();
         assert_eq!(gc2.removed_files, 1);
         assert!(gc2.freed_bytes > 0);

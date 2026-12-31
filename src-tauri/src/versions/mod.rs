@@ -430,31 +430,40 @@ pub fn resolve_libraries(
                         .clone()
                         .or_else(|| maven_coord_to_path(&lib.name));
                     if let Some(rel_path) = rel {
-                        let dest = paths.libraries_dir().join(&rel_path);
-                        classpath.push(dest.clone());
-                        if seen_dl_paths.insert(dest.clone()) {
-                            downloads.push(DownloadItem {
-                                url: artifact.url.clone(),
-                                dest,
-                                sha1: artifact.sha1.clone(),
-                                sha256: None,
-                                size: artifact.size,
-                            });
+                        if let Ok(safe_rel) = crate::java::sanitize_archive_path(&rel_path) {
+                            let dest = paths.libraries_dir().join(&safe_rel);
+                            classpath.push(dest.clone());
+                            if !artifact.url.trim().is_empty() && seen_dl_paths.insert(dest.clone())
+                            {
+                                downloads.push(DownloadItem {
+                                    url: artifact.url.clone(),
+                                    dest,
+                                    sha1: artifact.sha1.clone(),
+                                    sha256: None,
+                                    size: artifact.size,
+                                });
+                            }
                         }
                     }
                 } else if let Some(rel_path) = maven_coord_to_path(&lib.name) {
-                    let base = lib.url.as_deref().unwrap_or(LIBRARIES_BASE_URL).trim_end_matches('/');
-                    let url = format!("{}/{}", base, rel_path);
-                    let dest = paths.libraries_dir().join(&rel_path);
-                    classpath.push(dest.clone());
-                    if seen_dl_paths.insert(dest.clone()) {
-                        downloads.push(DownloadItem {
-                            url,
-                            dest,
-                            sha1: None,
-                            sha256: None,
-                            size: None,
-                        });
+                    if let Ok(safe_rel) = crate::java::sanitize_archive_path(&rel_path) {
+                        let base = lib
+                            .url
+                            .as_deref()
+                            .unwrap_or(LIBRARIES_BASE_URL)
+                            .trim_end_matches('/');
+                        let url = format!("{}/{}", base, rel_path);
+                        let dest = paths.libraries_dir().join(&safe_rel);
+                        classpath.push(dest.clone());
+                        if seen_dl_paths.insert(dest.clone()) {
+                            downloads.push(DownloadItem {
+                                url,
+                                dest,
+                                sha1: None,
+                                sha256: None,
+                                size: None,
+                            });
+                        }
                     }
                 }
             }
@@ -474,21 +483,25 @@ pub fn resolve_libraries(
                         maven_coord_to_path(&format!("{}:{}", base, classifier))
                     });
                     if let Some(rel_path) = rel {
-                        let dest = paths.libraries_dir().join(&rel_path);
-                        let excludes = lib
-                            .extract
-                            .as_ref()
-                            .map(|e| e.exclude.clone())
-                            .unwrap_or_default();
-                        natives.push((dest.clone(), excludes));
-                        if seen_dl_paths.insert(dest.clone()) {
-                            downloads.push(DownloadItem {
-                                url: native_art.url.clone(),
-                                dest,
-                                sha1: native_art.sha1.clone(),
-                                sha256: None,
-                                size: native_art.size,
-                            });
+                        if let Ok(safe_rel) = crate::java::sanitize_archive_path(&rel_path) {
+                            let dest = paths.libraries_dir().join(&safe_rel);
+                            let excludes = lib
+                                .extract
+                                .as_ref()
+                                .map(|e| e.exclude.clone())
+                                .unwrap_or_default();
+                            natives.push((dest.clone(), excludes));
+                            if !native_art.url.trim().is_empty()
+                                && seen_dl_paths.insert(dest.clone())
+                            {
+                                downloads.push(DownloadItem {
+                                    url: native_art.url.clone(),
+                                    dest,
+                                    sha1: native_art.sha1.clone(),
+                                    sha256: None,
+                                    size: native_art.size,
+                                });
+                            }
                         }
                     }
                 }

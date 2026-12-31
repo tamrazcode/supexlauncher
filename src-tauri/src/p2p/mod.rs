@@ -1,5 +1,6 @@
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -44,12 +45,16 @@ pub struct JoinedRoomInfo {
     pub motd: String,
 }
 
+static NEXT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
 struct ActiveTunnel {
+    id: u64,
     info: P2pTunnelInfo,
     stop_tx: Option<oneshot::Sender<()>>,
 }
 
 struct ActiveJoinedRoom {
+    id: u64,
     info: JoinedRoomInfo,
     stop_tx: Option<oneshot::Sender<()>>,
 }
@@ -186,6 +191,12 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
     {
         let _ = std::fs::write(&askpass_path, "@echo.\r\n");
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::write(&askpass_path, "#!/bin/sh\necho\n");
+        let _ = std::fs::set_permissions(&askpass_path, std::fs::Permissions::from_mode(0o700));
+    }
 
     let ssh_bin = if cfg!(windows) {
         let sys_ssh = std::path::Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
@@ -226,7 +237,8 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
     .env("DISPLAY", "1")
     .stdin(Stdio::null())
     .stdout(Stdio::piped())
-    .stderr(Stdio::null());
+    .stderr(Stdio::null())
+    .kill_on_drop(true);
 
     #[cfg(windows)]
     {
@@ -247,7 +259,7 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
         .ok_or_else(|| AppError::Other("Не удалось открыть stdout туннеля".into()))?;
     let mut reader = BufReader::new(stdout).lines();
 
-    let public_address = tokio::time::timeout(Duration::from_secs(14), async {
+    let public_address = match tokio::time::timeout(Duration::from_secs(14), async {
         while let Ok(Some(line)) = reader.next_line().await {
             if let Some(pos) = line.find("tcp://") {
                 let raw = line[pos + 6..].trim();
@@ -262,7 +274,19 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
         ))
     })
     .await
-    .map_err(|_| AppError::Other("Таймаут получения адреса P2P-комнаты от Pinggy".into()))??;
+    {
+        Ok(Ok(addr)) => addr,
+        Ok(Err(e)) => {
+            let _ = child.kill().await;
+            return Err(e);
+        }
+        Err(_) => {
+            let _ = child.kill().await;
+            return Err(AppError::Other(
+                "Таймаут получения адреса P2P-комнаты от Pinggy".into(),
+            ));
+        }
+    };
 
     let remote_port = public_address
         .rsplit_once(':')
@@ -278,10 +302,12 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
         remote_port,
     };
 
+    let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     {
-        let mut guard = tunnel_state().lock().unwrap();
+        let mut guard = tunnel_state().lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(ActiveTunnel {
+            id: session_id,
             info: info.clone(),
             stop_tx: Some(stop_tx),
         });
@@ -302,7 +328,9 @@ async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
         }
         drain.abort();
         if let Ok(mut guard) = state_ref.lock() {
-            *guard = None;
+            if guard.as_ref().map(|a| a.id) == Some(session_id) {
+                *guard = None;
+            }
         }
     });
 
@@ -390,10 +418,12 @@ async fn start_bore_tunnel(local_port: u16, relay: String) -> AppResult<P2pTunne
         remote_port,
     };
 
+    let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     {
-        let mut guard = tunnel_state().lock().unwrap();
+        let mut guard = tunnel_state().lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(ActiveTunnel {
+            id: session_id,
             info: info.clone(),
             stop_tx: Some(stop_tx),
         });
@@ -428,7 +458,9 @@ async fn start_bore_tunnel(local_port: u16, relay: String) -> AppResult<P2pTunne
             }
         }
         if let Ok(mut guard) = state_ref.lock() {
-            *guard = None;
+            if guard.as_ref().map(|a| a.id) == Some(session_id) {
+                *guard = None;
+            }
         }
     });
 
@@ -504,10 +536,12 @@ pub async fn join_p2p_room(
         motd: label.clone(),
     };
 
+    let session_id = NEXT_SESSION_ID.fetch_add(1, Ordering::Relaxed);
     let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
     {
-        let mut guard = joined_state().lock().unwrap();
+        let mut guard = joined_state().lock().unwrap_or_else(|e| e.into_inner());
         *guard = Some(ActiveJoinedRoom {
+            id: session_id,
             info: info.clone(),
             stop_tx: Some(stop_tx),
         });
@@ -536,7 +570,9 @@ pub async fn join_p2p_room(
             }
         }
         if let Ok(mut guard) = state_ref.lock() {
-            *guard = None;
+            if guard.as_ref().map(|a| a.id) == Some(session_id) {
+                *guard = None;
+            }
         }
     });
 

@@ -40,7 +40,15 @@ export function SkinViewer3D({
     viewer.animation = new WalkingAnimation();
     viewerRef.current = viewer;
 
+    const onVis = () => {
+      if (viewerRef.current) {
+        viewerRef.current.renderPaused = document.hidden;
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+
     return () => {
+      document.removeEventListener("visibilitychange", onVis);
       viewer.dispose();
       viewerRef.current = null;
     };
@@ -49,17 +57,27 @@ export function SkinViewer3D({
   useEffect(() => {
     const viewer = viewerRef.current;
     if (!viewer) return;
+    let cancelled = false;
     const resolvedModel = model === "slim" ? "slim" : "default";
-    if (skinUrl) {
-      viewer.loadSkin(skinUrl, { model: resolvedModel }).catch(() => {});
-    } else if (username) {
-      // Fallback to Minecraft avatar texture if no custom URL
-      viewer
-        .loadSkin(`https://minotar.net/skin/${encodeURIComponent(username)}`, {
-          model: resolvedModel,
-        })
-        .catch(() => {});
+    const targetUrl = skinUrl
+      ? skinUrl
+      : username
+        ? `https://minotar.net/skin/${encodeURIComponent(username)}`
+        : null;
+    if (!targetUrl) {
+      viewer.resetSkin();
+      return;
     }
+    viewer
+      .loadSkin(targetUrl, { model: resolvedModel })
+      .catch(() => {
+        if (!cancelled) {
+          // ignore transient skin load errors
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [skinUrl, model, username]);
 
   useEffect(() => {

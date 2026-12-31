@@ -82,12 +82,14 @@ export function ModSnapshotsModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl border border-white/15 bg-[#101218] p-6 space-y-5 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
+        className="w-full max-w-lg rounded-3xl obsidian-modal p-6 space-y-5"
       >
         <div className="flex items-center justify-between">
           <div>

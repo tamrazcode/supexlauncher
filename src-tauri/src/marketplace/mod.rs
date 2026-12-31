@@ -626,10 +626,10 @@ pub async fn update_instance_mods_modrinth(
         });
     }
 
-    let hashes: Vec<String> = installed.iter().map(|r| r.sha1.clone()).collect();
+    let hashes: Vec<String> = installed.iter().map(|r| r.sha1.to_lowercase()).collect();
     let by_hash: HashMap<String, _> = installed
         .iter()
-        .map(|r| (r.sha1.clone(), r.clone()))
+        .map(|r| (r.sha1.to_lowercase(), r.clone()))
         .collect();
 
     let loaders = if loader == "vanilla" || loader.is_empty() {
@@ -670,14 +670,21 @@ pub async fn update_instance_mods_modrinth(
         let Some(latest) = map_mr_version(latest_raw) else {
             continue;
         };
-        if latest.sha1.as_deref() == Some(old_hash.as_str()) {
+        if latest.sha1.as_deref().map(|s| s.to_lowercase()) == Some(old_hash.to_lowercase()) {
             continue; // Already up to date
         }
-        let Some(old_res) = by_hash.get(&old_hash) else {
+        let Some(old_res) = by_hash.get(&old_hash.to_lowercase()) else {
             continue;
         };
 
-        let tmp = paths.temp_dir().join(&latest.file_name);
+        let safe_name = Path::new(&latest.file_name)
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .filter(|n| !n.is_empty() && n != "." && n != "..")
+            .ok_or_else(|| AppError::Security("Invalid remote mod filename".into()))?;
+        let tmp = paths
+            .temp_dir()
+            .join(format!("mod-upd-{}-{}", uuid::Uuid::new_v4(), safe_name));
         downloader
             .download_single(
                 &format!("mod-upd-{}", latest.id),
@@ -695,7 +702,12 @@ pub async fn update_instance_mods_modrinth(
             .await?;
 
         let (_, pool) = storage::store_in_cas(paths, &tmp)?;
-        let new_target = instance_dir.join("mods").join(&latest.file_name);
+        let final_name = if old_res.enabled {
+            safe_name
+        } else {
+            format!("{}.disabled", safe_name)
+        };
+        let new_target = instance_dir.join("mods").join(&final_name);
         storage::hardlink_or_copy(&pool, &new_target)?;
         let _ = fs::remove_file(&tmp);
         if Path::new(&old_res.path) != new_target {
@@ -954,7 +966,14 @@ pub async fn apply_modpack_update(
     let chosen = map_mr_version(raw)
         .ok_or_else(|| AppError::NotFound("У версии модпака нет файла .mrpack".into()))?;
 
-    let tmp_mrpack = paths.temp_dir().join(&chosen.file_name);
+    let safe_mrpack_name = Path::new(&chosen.file_name)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .unwrap_or_else(|| "modpack.mrpack".to_string());
+    let tmp_mrpack = paths
+        .temp_dir()
+        .join(format!("mp-upd-{}-{}", uuid::Uuid::new_v4(), safe_mrpack_name));
     downloader
         .download_single(
             &format!("mp-upd-{}", chosen.id),
@@ -982,18 +1001,9 @@ pub async fn apply_modpack_update(
         serde_json::from_str(&s)?
     };
 
-    // Clear old mods/ while preserving saves/, screenshots/, options.txt, servers.dat
-    let mods_dir = inst_dir.join("mods");
-    if mods_dir.is_dir() {
-        for e in fs::read_dir(&mods_dir)?.flatten() {
-            if e.path().is_file() {
-                let _ = fs::remove_file(e.path());
-            }
-        }
-    }
-
-    // Download new pack files via CAS + hardlinks
+    // Prepare and download all new pack files BEFORE touching mods/ so failed downloads never wipe mods
     let mut dl_items = Vec::new();
+    let mut cas_links: Vec<(PathBuf, PathBuf)> = Vec::new();
     let mut file_mappings: Vec<(PathBuf, PathBuf)> = Vec::new();
     for f in &index.files {
         if let Some(env) = &f.env {
@@ -1010,7 +1020,7 @@ pub async fn apply_modpack_update(
         if let Some(ref h) = sha1 {
             let pool = storage::cas_object_path(paths, h);
             if pool.is_file() {
-                storage::hardlink_or_copy(&pool, &target)?;
+                cas_links.push((pool, target));
                 continue;
             }
         }
@@ -1043,12 +1053,26 @@ pub async fn apply_modpack_update(
                 on_progress,
             )
             .await?;
-        for (tmp, target) in file_mappings {
-            if tmp.is_file() {
-                let (_, pool) = storage::store_in_cas(paths, &tmp)?;
-                storage::hardlink_or_copy(&pool, &target)?;
-                let _ = fs::remove_file(&tmp);
+    }
+
+    // Now that all downloads succeeded, clear old mods/ while preserving saves/, screenshots/, options.txt, servers.dat
+    let mods_dir = inst_dir.join("mods");
+    if mods_dir.is_dir() {
+        for e in fs::read_dir(&mods_dir)?.flatten() {
+            if e.path().is_file() {
+                let _ = fs::remove_file(e.path());
             }
+        }
+    }
+
+    for (pool, target) in cas_links {
+        storage::hardlink_or_copy(&pool, &target)?;
+    }
+    for (tmp, target) in file_mappings {
+        if tmp.is_file() {
+            let (_, pool) = storage::store_in_cas(paths, &tmp)?;
+            storage::hardlink_or_copy(&pool, &target)?;
+            let _ = fs::remove_file(&tmp);
         }
     }
 
@@ -1228,10 +1252,15 @@ pub async fn import_instance_share_code(
     let compressed = URL_SAFE_NO_PAD
         .decode(body.trim())
         .map_err(|_| AppError::Validation("Некорректный формат кода сборки".into()))?;
-    let mut dec = DeflateDecoder::new(&compressed[..]);
+    const MAX_SHARE_PAYLOAD: u64 = 2 * 1024 * 1024;
+    let dec = DeflateDecoder::new(&compressed[..]);
     let mut raw = Vec::new();
-    dec.read_to_end(&mut raw)
+    dec.take(MAX_SHARE_PAYLOAD + 1)
+        .read_to_end(&mut raw)
         .map_err(|_| AppError::Validation("Повреждённый код сборки".into()))?;
+    if raw.len() as u64 > MAX_SHARE_PAYLOAD {
+        return Err(AppError::Security("Код сборки превышает допустимый размер".into()));
+    }
     let payload: ShareCodePayload = serde_json::from_slice(&raw)?;
 
     let inst = instances::create_instance(

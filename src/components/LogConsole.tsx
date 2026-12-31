@@ -62,6 +62,21 @@ export function LogConsole({ instanceId }: LogConsoleProps) {
     }
   }, [filtered.length, autoScroll, virtualizer]);
 
+  useEffect(() => {
+    const el = parentRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (distFromBottom > 48 && autoScroll) {
+        setAutoScroll(false);
+      } else if (distFromBottom <= 16 && !autoScroll) {
+        setAutoScroll(true);
+      }
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [autoScroll]);
+
   const isRunning =
     status === "running" ||
     status === "launching" ||

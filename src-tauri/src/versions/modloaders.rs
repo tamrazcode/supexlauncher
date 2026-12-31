@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
-use std::process::Command;
 
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -578,21 +577,24 @@ async fn install_forge_like(
                                 );
                             }
                         } else if val.starts_with('/') {
-                            // Extract embedded data file from installer jar into temp dir
-                            let extracted = profile_dir.join(val.trim_start_matches('/'));
-                            if let Ok(f) = File::open(&installer_jar) {
-                                if let Ok(mut arc) = ZipArchive::new(f) {
-                                    if let Ok(mut zf) = arc.by_name(val.trim_start_matches('/')) {
-                                        if let Some(p) = extracted.parent() {
-                                            let _ = fs::create_dir_all(p);
-                                        }
-                                        if let Ok(mut out) = File::create(&extracted) {
-                                            let _ = std::io::copy(&mut zf, &mut out);
+                            // Extract embedded data file from installer jar into temp dir (Zip Slip safe)
+                            let raw_rel = val.trim_start_matches('/');
+                            if let Ok(safe_rel) = crate::java::sanitize_archive_path(raw_rel) {
+                                let extracted = profile_dir.join(&safe_rel);
+                                if let Ok(f) = File::open(&installer_jar) {
+                                    if let Ok(mut arc) = ZipArchive::new(f) {
+                                        if let Ok(mut zf) = arc.by_name(raw_rel) {
+                                            if let Some(p) = extracted.parent() {
+                                                let _ = fs::create_dir_all(p);
+                                            }
+                                            if let Ok(mut out) = File::create(&extracted) {
+                                                let _ = std::io::copy(&mut zf, &mut out);
+                                            }
                                         }
                                     }
                                 }
+                                data_map.insert(k.clone(), extracted.to_string_lossy().to_string());
                             }
-                            data_map.insert(k.clone(), extracted.to_string_lossy().to_string());
                         } else {
                             data_map.insert(k.clone(), val.trim_matches('\'').to_string());
                         }
@@ -626,17 +628,16 @@ async fn install_forge_like(
                             .map(|a| resolve_processor_arg(a, &data_map, &paths.libraries_dir()))
                             .collect();
 
-                        let mut cmd = Command::new(java_bin);
+                        let mut cmd = tokio::process::Command::new(java_bin);
                         cmd.arg("-cp")
                             .arg(cp_parts.join(cp_sep))
                             .arg(&main_class)
                             .args(&resolved_args);
                         #[cfg(windows)]
                         {
-                            use std::os::windows::process::CommandExt;
                             cmd.creation_flags(0x0800_0000);
                         }
-                        let status = cmd.status()?;
+                        let status = cmd.status().await?;
                         if !status.success() {
                             return Err(AppError::Other(format!(
                                 "Modloader processor {} failed with status {}",
@@ -644,12 +645,22 @@ async fn install_forge_like(
                             )));
                         }
                     }
+                    let _ = fs::write(&marker_path, b"ok");
+                } else if install_profile
+                    .processors
+                    .iter()
+                    .all(|p| !p.sides.is_empty() && !p.sides.iter().any(|s| s == "client"))
+                {
+                    let _ = fs::write(&marker_path, b"ok");
                 }
+            } else {
+                let _ = fs::write(&marker_path, b"ok");
             }
+        } else {
+            let _ = fs::write(&marker_path, b"ok");
         }
     }
 
-    let _ = fs::write(&marker_path, b"ok");
     let _ = fs::remove_file(&installer_jar);
     Ok(merge_version_jsons(vanilla.clone(), child_version))
 }
@@ -664,7 +675,8 @@ fn extract_installer_maven(installer_jar: &Path, libraries_dir: &Path) -> AppRes
             if entry.is_dir() || rel.is_empty() {
                 continue;
             }
-            let dest = libraries_dir.join(rel);
+            let safe_rel = crate::java::sanitize_archive_path(rel)?;
+            let dest = libraries_dir.join(safe_rel);
             if let Some(p) = dest.parent() {
                 fs::create_dir_all(p)?;
             }
@@ -681,12 +693,23 @@ fn read_jar_main_class(jar_path: &Path) -> Option<String> {
     let mut mf = archive.by_name("META-INF/MANIFEST.MF").ok()?;
     let mut content = String::new();
     mf.read_to_string(&mut content).ok()?;
+    // Handle RFC 822 / JAR manifest continuation lines (leading single space)
+    let mut main_class: Option<String> = None;
     for line in content.lines() {
-        if let Some(mc) = line.strip_prefix("Main-Class:") {
-            return Some(mc.trim().to_string());
+        let trimmed_cr = line.trim_end_matches('\r');
+        if let Some(ref mut mc) = main_class {
+            if let Some(cont) = trimmed_cr.strip_prefix(' ') {
+                mc.push_str(cont.trim_end());
+                continue;
+            } else {
+                break;
+            }
+        }
+        if let Some(mc) = trimmed_cr.strip_prefix("Main-Class:") {
+            main_class = Some(mc.trim().to_string());
         }
     }
-    None
+    main_class.filter(|s| !s.is_empty())
 }
 
 fn resolve_processor_arg(arg: &str, data: &HashMap<String, String>, libraries_dir: &Path) -> String {

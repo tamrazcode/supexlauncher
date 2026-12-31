@@ -174,6 +174,9 @@ pub async fn launch_server_instance(
     instance: Instance,
 ) -> AppResult<()> {
     let instance_id = instance.id.clone();
+    if registry.is_running(&instance_id) {
+        return Err(AppError::Launch("Этот сервер уже запущен".into()));
+    }
     let inst_dir = PathBuf::from(&instance.dir_path);
     fs::create_dir_all(&inst_dir)?;
     fs::create_dir_all(inst_dir.join("plugins"))?;
@@ -191,9 +194,12 @@ pub async fn launch_server_instance(
         atomic_write(&eula_path, b"eula=true\n")?;
     }
 
-    // Download server.jar if not present
+    // Download server.jar if missing or if loader/mc_version changed
     let server_jar = inst_dir.join("server.jar");
-    if !server_jar.is_file() {
+    let server_meta_path = inst_dir.join("supex-server.json");
+    let desired_sig = format!("{}:{}", instance.loader_type, instance.mc_version);
+    let current_sig = fs::read_to_string(&server_meta_path).unwrap_or_default();
+    if !server_jar.is_file() || current_sig.trim() != desired_sig {
         emit_status(
             &app,
             &instance_id,
@@ -226,6 +232,7 @@ pub async fn launch_server_instance(
                 Some(progress_cb.clone()),
             )
             .await?;
+        let _ = atomic_write(&server_meta_path, desired_sig.as_bytes());
     }
 
     // Resolve Java
@@ -273,7 +280,25 @@ pub async fn launch_server_instance(
         .jvm_preset
         .as_deref()
         .unwrap_or(settings.default_jvm_preset.as_str());
-    args.extend(crate::config::jvm_preset_flags(preset_name));
+    let effective_preset = if preset_name == "zgc" && required_java < 21 {
+        emit_log(
+            &app,
+            &instance_id,
+            "launcher",
+            format!(
+                "[Supex] Generational ZGC requires Java 21+, falling back to Aikar G1GC for Java {}",
+                required_java
+            ),
+        );
+        "aikar"
+    } else {
+        preset_name
+    };
+    args.extend(crate::config::jvm_preset_flags(effective_preset));
+    if instance.use_global_jvm_args {
+        args.extend(settings.default_jvm_args.iter().cloned());
+    }
+    args.extend(instance.jvm_args.iter().cloned());
     args.push("-jar".to_string());
     args.push("server.jar".to_string());
     args.push("nogui".to_string());
@@ -295,6 +320,13 @@ pub async fn launch_server_instance(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+
+    for (k, v) in &settings.default_env_vars {
+        cmd.env(k, v);
+    }
+    for (k, v) in &instance.env_vars {
+        cmd.env(k, v);
+    }
 
     #[cfg(windows)]
     {
@@ -374,10 +406,17 @@ pub async fn launch_server_instance(
                 }
             }
             _ = &mut kill_rx => {
-                emit_log(&app_clone, &inst_id, "launcher", "[Supex] Stopping Minecraft server...");
-                let _ = child.kill().await;
-                let _ = child.wait().await;
-                Some(0)
+                emit_log(&app_clone, &inst_id, "launcher", "[Supex] Sending graceful 'stop' to Minecraft server...");
+                let _ = send_server_command(&inst_id, "stop");
+                match tokio::time::timeout(std::time::Duration::from_secs(12), child.wait()).await {
+                    Ok(Ok(status)) => status.code().or(Some(0)),
+                    _ => {
+                        emit_log(&app_clone, &inst_id, "launcher", "[Supex] Server did not stop in 12s, force-killing...");
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        Some(0)
+                    }
+                }
             }
         };
 

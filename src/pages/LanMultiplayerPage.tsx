@@ -84,13 +84,13 @@ export function LanMultiplayerPage() {
   const tunnelQuery = useQuery({
     queryKey: ["p2p-tunnel"],
     queryFn: () => api.getP2pTunnelStatus(),
-    refetchInterval: 5000,
+    refetchInterval: tab === "p2p" ? 5000 : false,
   });
 
   const joinedRoomQuery = useQuery({
     queryKey: ["p2p-joined"],
     queryFn: () => api.getJoinedP2pRoom(),
-    refetchInterval: 5000,
+    refetchInterval: tab === "p2p" ? 5000 : false,
   });
 
   const instances = instancesQuery.data ?? [];

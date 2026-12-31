@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 interface TooltipProps {
@@ -17,25 +17,39 @@ export function Tooltip({
   const wrapRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 
+  useEffect(() => {
+    if (!pos) return;
+    const close = () => setPos(null);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [pos]);
+
   if (!enabled) return <>{children}</>;
 
   const show = () => {
     const rect = wrapRef.current?.getBoundingClientRect();
     if (!rect) return;
+    const pad = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     if (side === "right") {
       setPos({
-        top: rect.top + rect.height / 2,
-        left: rect.right + 10,
+        top: Math.max(20, Math.min(vh - 20, rect.top + rect.height / 2)),
+        left: Math.min(vw - 140, rect.right + pad),
       });
     } else if (side === "top") {
       setPos({
-        top: rect.top - 8,
-        left: rect.left + rect.width / 2,
+        top: Math.max(36, rect.top - 8),
+        left: Math.max(80, Math.min(vw - 80, rect.left + rect.width / 2)),
       });
     } else {
       setPos({
-        top: rect.bottom + 8,
-        left: rect.left + rect.width / 2,
+        top: Math.min(vh - 36, rect.bottom + 8),
+        left: Math.max(80, Math.min(vw - 80, rect.left + rect.width / 2)),
       });
     }
   };
@@ -56,12 +70,15 @@ export function Tooltip({
       onMouseEnter={show}
       onMouseLeave={hide}
       onMouseDown={hide}
+      onFocus={show}
+      onBlur={hide}
     >
       {children}
       {pos &&
         label &&
         createPortal(
           <div
+            role="tooltip"
             style={{
               position: "fixed",
               top: pos.top,

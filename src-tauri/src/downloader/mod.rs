@@ -172,9 +172,11 @@ impl Downloader {
 
         emit("running", true);
 
+        let aborted = Arc::new(AtomicBool::new(false));
         let results: Vec<AppResult<()>> = stream::iter(items.into_iter().map(|item| {
             let client = self.client.clone();
             let cancel = cancel_token.clone();
+            let aborted = aborted.clone();
             let completed_count = completed_count.clone();
             let downloaded_bytes = downloaded_bytes.clone();
             let emit = emit.clone();
@@ -182,6 +184,9 @@ impl Downloader {
             async move {
                 if cancel.load(Ordering::SeqCst) {
                     return Err(AppError::Cancelled);
+                }
+                if aborted.load(Ordering::SeqCst) {
+                    return Err(AppError::Other("Aborted due to earlier download error".into()));
                 }
 
                 // Skip if file already exists and matches expected checksum/size
@@ -194,7 +199,14 @@ impl Downloader {
                     return Ok(());
                 }
 
-                download_with_retries(&client, &item, &cancel, &downloaded_bytes, &emit).await?;
+                if let Err(err) =
+                    download_with_retries(&client, &item, &cancel, &downloaded_bytes, &emit).await
+                {
+                    if !matches!(err, AppError::Cancelled) {
+                        aborted.store(true, Ordering::SeqCst);
+                    }
+                    return Err(err);
+                }
                 completed_count.fetch_add(1, Ordering::Relaxed);
                 emit("running", false);
                 Ok(())
@@ -330,12 +342,18 @@ where
     }
     .await;
 
-    drop(file);
-
     if let Err(err) = write_res {
+        if written > 0 {
+            let _ = downloaded_bytes.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                Some(cur.saturating_sub(written))
+            });
+        }
+        drop(file);
         let _ = fs::remove_file(&tmp_path);
         return Err(err);
     }
+
+    drop(file);
 
     if let Some(expected) = &item.sha1 {
         let actual = hex::encode(sha1_hasher.unwrap().finalize());

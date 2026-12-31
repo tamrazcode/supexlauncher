@@ -20,6 +20,7 @@ impl Database {
         let conn = Connection::open(path)?;
         conn.execute_batch(
             "
+            PRAGMA busy_timeout = 5000;
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
             PRAGMA synchronous = NORMAL;
@@ -36,7 +37,7 @@ impl Database {
     where
         F: FnOnce(&Connection) -> AppResult<R>,
     {
-        let guard = self.conn.lock().expect("SQLite mutex poisoned");
+        let guard = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         f(&guard)
     }
 

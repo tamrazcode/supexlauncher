@@ -32,10 +32,14 @@ export function RichMarkdown({ content, format, className = "" }: RichMarkdownPr
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const anchor = (e.target as HTMLElement).closest("a");
     if (!anchor) return;
-    const href = anchor.getAttribute("href");
-    if (href && (href.startsWith("http://") || href.startsWith("https://"))) {
-      e.preventDefault();
-      api.openExternalUrl(href);
+    e.preventDefault();
+    const href = anchor.getAttribute("href")?.trim();
+    if (!href) return;
+    if (href.startsWith("http://") || href.startsWith("https://")) {
+      api.openExternalUrl(href).catch(() => {});
+    } else if (href.startsWith("#") && href.length > 1) {
+      const target = document.getElementById(href.slice(1));
+      target?.scrollIntoView({ behavior: "smooth" });
     }
   };
 

@@ -100,64 +100,69 @@ export function applyThemeWithWave(
     applyThemeAndAccent(theme, accentColor);
   });
 
-  transition.ready.then(() => {
-    const expandMs = 560;
-    const dissolveMs = 640;
-    const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+  transition.ready
+    .then(() => {
+      const expandMs = 560;
+      const dissolveMs = 640;
+      const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
 
-    // 1. Reveal the newly themed UI smoothly from the button center outward
-    document.documentElement.animate(
-      {
-        clipPath: [
-          `circle(0px at ${x}px ${y}px)`,
-          `circle(${endRadius}px at ${x}px ${y}px)`,
-        ],
-      },
-      {
-        duration: expandMs,
-        easing,
-        pseudoElement: "::view-transition-new(root)",
-      }
-    );
-
-    // 2. Full-canvas tinted color wave that expands from (x, y) and then fades out from (x, y)
-    const wash = document.createElement("div");
-    wash.style.cssText = `
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 99998;
-      background: radial-gradient(circle at ${x}px ${y}px, rgba(${rgb}, 0.24) 0%, rgba(${rgb}, 0.14) 55%, rgba(${rgb}, 0.06) 100%);
-    `;
-    document.body.appendChild(wash);
-
-    const expandAnim = wash.animate(
-      [
-        { clipPath: `circle(0px at ${x}px ${y}px)`, opacity: 0.95 },
-        { clipPath: `circle(${endRadius}px at ${x}px ${y}px)`, opacity: 0.85 },
-      ],
-      { duration: expandMs, easing, fill: "forwards" }
-    );
-
-    expandAnim.onfinish = () => {
-      // Smoothly dissolve/fade out starting from the exact same center (x, y) outward
-      const start = performance.now();
-      const step = (now: number) => {
-        const t = Math.min(1, (now - start) / dissolveMs);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const innerR = eased * endRadius * 1.15;
-        const fade = 1 - eased;
-        wash.style.background = `radial-gradient(circle at ${x}px ${y}px, transparent ${innerR}px, rgba(${rgb}, ${(0.22 * fade).toFixed(3)}) ${innerR + 220}px)`;
-        wash.style.opacity = String(fade);
-        if (t < 1) {
-          requestAnimationFrame(step);
-        } else {
-          wash.remove();
+      // 1. Reveal the newly themed UI smoothly from the button center outward
+      document.documentElement.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${endRadius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: expandMs,
+          easing,
+          pseudoElement: "::view-transition-new(root)",
         }
+      );
+
+      // 2. Full-canvas tinted color wave that expands from (x, y) and then fades out from (x, y)
+      document.getElementById("supex-theme-wash")?.remove();
+      const wash = document.createElement("div");
+      wash.id = "supex-theme-wash";
+      wash.style.cssText = `
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        z-index: 99998;
+        background: radial-gradient(circle at ${x}px ${y}px, rgba(${rgb}, 0.24) 0%, rgba(${rgb}, 0.14) 55%, rgba(${rgb}, 0.06) 100%);
+      `;
+      document.body.appendChild(wash);
+
+      const expandAnim = wash.animate(
+        [
+          { clipPath: `circle(0px at ${x}px ${y}px)`, opacity: 0.95 },
+          { clipPath: `circle(${endRadius}px at ${x}px ${y}px)`, opacity: 0.85 },
+        ],
+        { duration: expandMs, easing, fill: "forwards" }
+      );
+
+      expandAnim.onfinish = () => {
+        if (!wash.isConnected) return;
+        const start = performance.now();
+        const step = (now: number) => {
+          if (!wash.isConnected) return;
+          const t = Math.min(1, (now - start) / dissolveMs);
+          const eased = 1 - Math.pow(1 - t, 3);
+          const innerR = eased * endRadius * 1.15;
+          const fade = 1 - eased;
+          wash.style.background = `radial-gradient(circle at ${x}px ${y}px, transparent ${innerR}px, rgba(${rgb}, ${(0.22 * fade).toFixed(3)}) ${innerR + 220}px)`;
+          wash.style.opacity = String(fade);
+          if (t < 1) {
+            requestAnimationFrame(step);
+          } else {
+            wash.remove();
+          }
+        };
+        requestAnimationFrame(step);
       };
-      requestAnimationFrame(step);
-    };
-  });
+    })
+    .catch(() => {});
 }
 
 export function AppShell({ children }: { children: ReactNode }) {

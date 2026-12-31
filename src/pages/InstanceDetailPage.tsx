@@ -241,12 +241,21 @@ export function InstanceDetailPage() {
     ),
   });
 
-  // Overview dashboard queries (share the same cache keys as the detail tabs)
+  // Overview / Bisect mods (or plugins for servers) query
+  const primaryResourceKind: ResourceKind = isServer ? "plugin" : "mod";
   const overviewModsQuery = useQuery({
-    queryKey: ["instance-resources", selectedId, "mod"],
+    queryKey: ["instance-resources", selectedId, primaryResourceKind],
     queryFn: () =>
-      selectedId ? api.listInstanceResources(selectedId, "mod") : [],
-    enabled: Boolean(selectedId && detailTab === "overview"),
+      selectedId
+        ? api.listInstanceResources(selectedId, primaryResourceKind)
+        : [],
+    enabled: Boolean(
+      selectedId &&
+        (detailTab === "overview" ||
+          detailTab === "mods" ||
+          detailTab === "console" ||
+          bisectOpen)
+    ),
   });
 
   const overviewPacksQuery = useQuery({
@@ -1742,7 +1751,8 @@ export function InstanceDetailPage() {
           />
 
           {/* Smart opt-in suggestion for Mod Bisect after crash (never runs automatically) */}
-          {status === "crashed" &&
+          {!isServer &&
+            st === "crashed" &&
             (overviewModsQuery.data ?? []).filter((m) => m.enabled).length >= 2 && (
               <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="text-xs text-amber-100">
@@ -1899,6 +1909,9 @@ export function InstanceDetailPage() {
                   { value: "forge", label: "Forge" },
                   { value: "neoforge", label: "NeoForge" },
                   { value: "liteloader", label: "LiteLoader" },
+                  { value: "paper", label: "Paper (Server)" },
+                  { value: "purpur", label: "Purpur (Server)" },
+                  { value: "vanilla-server", label: "Vanilla Server" },
                 ]}
                 className="w-full"
               />
@@ -2130,9 +2143,13 @@ export function InstanceDetailPage() {
                 type="button"
                 onClick={async () => {
                   try {
+                    const safeExportName =
+                      inst.name
+                        .replace(/[<>:"/\\|?*\x00-\x1f]/g, "_")
+                        .trim() || inst.id;
                     const out = await api.exportModpackMrpack(
                       inst.id,
-                      `${inst.dirPath}/${inst.name.replace(/[^a-zA-Z0-9_-]/g, "_")}.mrpack`
+                      `${inst.dirPath}/${safeExportName}.mrpack`
                     );
                     showToast("success", `Экспортировано: ${out}`);
                   } catch (e) {

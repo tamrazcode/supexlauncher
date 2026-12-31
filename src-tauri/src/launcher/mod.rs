@@ -61,9 +61,19 @@ struct RunningEntry {
     started_at: Instant,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ProcessRegistry {
     running: Arc<Mutex<HashMap<String, Vec<RunningEntry>>>>,
+    sys: Arc<Mutex<sysinfo::System>>,
+}
+
+impl Default for ProcessRegistry {
+    fn default() -> Self {
+        Self {
+            running: Arc::new(Mutex::new(HashMap::new())),
+            sys: Arc::new(Mutex::new(sysinfo::System::new())),
+        }
+    }
 }
 
 impl ProcessRegistry {
@@ -72,19 +82,19 @@ impl ProcessRegistry {
     }
 
     pub fn is_running(&self, instance_id: &str) -> bool {
-        let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let map = self.running.lock().unwrap_or_else(|e| e.into_inner());
         map.get(instance_id).map(|v| !v.is_empty()).unwrap_or(false)
     }
 
     pub fn is_running_for_account(&self, instance_id: &str, account_id: Option<&str>) -> bool {
-        let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let map = self.running.lock().unwrap_or_else(|e| e.into_inner());
         map.get(instance_id)
             .map(|list| list.iter().any(|e| e.account_id.as_deref() == account_id))
             .unwrap_or(false)
     }
 
     pub fn list_running(&self) -> Vec<String> {
-        let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let map = self.running.lock().unwrap_or_else(|e| e.into_inner());
         map.iter()
             .filter(|(_, v)| !v.is_empty())
             .map(|(k, _)| k.clone())
@@ -111,7 +121,7 @@ impl ProcessRegistry {
         pid: Option<u32>,
         kill_tx: oneshot::Sender<()>,
     ) {
-        let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let mut map = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let list = map.entry(instance_id).or_default();
         list.retain(|e| e.account_id != account_id);
         list.push(RunningEntry {
@@ -128,7 +138,7 @@ impl ProcessRegistry {
             let entry = map.get(instance_id)?.last()?;
             (entry.pid?, entry.started_at.elapsed().as_secs())
         };
-        let mut sys = sysinfo::System::new();
+        let mut sys = self.sys.lock().ok()?;
         let spid = sysinfo::Pid::from_u32(pid);
         sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[spid]), true);
         let proc = sys.process(spid)?;
@@ -141,7 +151,7 @@ impl ProcessRegistry {
     }
 
     fn remove_for_account(&self, instance_id: &str, account_id: Option<&str>) {
-        let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let mut map = self.running.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(list) = map.get_mut(instance_id) {
             list.retain(|e| e.account_id.as_deref() != account_id);
             if list.is_empty() {
@@ -151,21 +161,12 @@ impl ProcessRegistry {
     }
 
     pub fn kill(&self, instance_id: &str, account_id: Option<&str>) -> AppResult<()> {
-        let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        let mut map = self.running.lock().unwrap_or_else(|e| e.into_inner());
         let list = map.get_mut(instance_id).ok_or_else(|| {
             AppError::NotFound(format!("Instance {} is not running", instance_id))
         })?;
-        let mut killed = false;
         for entry in list.iter_mut() {
             if account_id.is_none() || entry.account_id.as_deref() == account_id {
-                if let Some(tx) = entry.kill_tx.take() {
-                    let _ = tx.send(());
-                    killed = true;
-                }
-            }
-        }
-        if !killed && account_id.is_some() {
-            if let Some(entry) = list.last_mut() {
                 if let Some(tx) = entry.kill_tx.take() {
                     let _ = tx.send(());
                 }
@@ -532,7 +533,8 @@ pub async fn launch_instance(
 
     // 3. Build RuleContext & resolve libraries + client JAR
     let mut features = HashMap::new();
-    let has_custom_res = instance.window_width.is_some() && instance.window_height.is_some();
+    let has_custom_res = instance.window_width.or(settings.default_window_width).is_some()
+        && instance.window_height.or(settings.default_window_height).is_some();
     features.insert("has_custom_resolution".to_string(), has_custom_res);
     features.insert("is_demo_user".to_string(), false);
     let rule_ctx = RuleContext::current(features);
@@ -642,10 +644,12 @@ pub async fn launch_instance(
         }
     }
 
-    // 6. Extract natives safely
+    // 6. Extract natives safely into a per-launch directory so multi-account launches never clash
     let inst_dir = PathBuf::from(&instance.dir_path);
     instances::ensure_instance_layout(&inst_dir)?;
-    let natives_dir = inst_dir.join(format!("natives-{}", version_json.id));
+    let launch_nonce = &uuid::Uuid::new_v4().simple().to_string()[..8];
+    let safe_ver_id = version_json.id.replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+    let natives_dir = inst_dir.join(format!("natives-{}-{}", safe_ver_id, launch_nonce));
     extract_natives_safe(&resolved_libs.natives, &natives_dir)?;
 
     // 7. Build classpath (libraries + client jar)
@@ -890,8 +894,8 @@ pub async fn launch_instance(
         let _ = run_hook_command(pre_cmd, &inst_dir).await;
     }
 
-    // 10. Spawn Minecraft process
-    emit_status(&app, &instance_id, "launching", None, None);
+    // 10. Spawn Minecraft process (supporting optional wrapper_command)
+    emit_status_for_account(&app, &instance_id, active_acc_id.clone(), "launching", None, None);
     emit_log(
         &app,
         &instance_id,
@@ -902,7 +906,26 @@ pub async fn launch_instance(
         ),
     );
 
-    let mut cmd = Command::new(&java_path);
+    let wrapper_cmd = instance
+        .wrapper_command
+        .as_deref()
+        .or(settings.default_wrapper_command.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    let mut cmd = if let Some(wrapper) = wrapper_cmd {
+        let mut parts = wrapper.split_whitespace();
+        if let Some(prog) = parts.next() {
+            let mut c = Command::new(prog);
+            c.args(parts);
+            c.arg(&java_path);
+            c
+        } else {
+            Command::new(&java_path)
+        }
+    } else {
+        Command::new(&java_path)
+    };
     cmd.current_dir(&inst_dir)
         .args(&final_args)
         .stdout(Stdio::piped())
@@ -973,6 +996,13 @@ pub async fn launch_instance(
     let db_clone = db.clone();
     let app_clone = app.clone();
     let inst_id = instance_id.clone();
+    let post_exit_cmd = instance
+        .post_exit_command
+        .clone()
+        .or_else(|| settings.default_post_exit_command.clone())
+        .filter(|s| !s.trim().is_empty());
+    let inst_dir_for_exit = inst_dir.clone();
+    let natives_dir_for_exit = natives_dir.clone();
     tokio::spawn(async move {
         let exit_code = tokio::select! {
             status_res = child.wait() => {
@@ -990,11 +1020,22 @@ pub async fn launch_instance(
         };
 
         registry_clone.remove_for_account(&inst_id, active_acc_id.as_deref());
+        let _ = fs::remove_dir_all(&natives_dir_for_exit);
         if rpc_enabled && !registry_clone.is_running(&inst_id) {
             crate::discord::clear_activity();
         }
         let elapsed = started.elapsed().as_secs() as i64;
         let _ = instances::record_launch_end(&db_clone, &history_id, &inst_id, elapsed, exit_code);
+
+        if let Some(post_cmd) = post_exit_cmd {
+            emit_log(
+                &app_clone,
+                &inst_id,
+                "launcher",
+                format!("[Supex] Running post-exit command: {}", post_cmd),
+            );
+            let _ = run_hook_command(&post_cmd, &inst_dir_for_exit).await;
+        }
 
         let status_label = match exit_code {
             Some(0) => "exited",
@@ -1018,7 +1059,6 @@ pub async fn launch_instance(
                 elapsed
             ),
         );
-        emit_status(&app_clone, &inst_id, status_label, exit_code, None);
     });
 
     Ok(())

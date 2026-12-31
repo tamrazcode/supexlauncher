@@ -92,7 +92,10 @@ export function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-14 right-4 z-[70] flex flex-col gap-2.5 pointer-events-none">
+    <div
+      aria-live="polite"
+      className="fixed top-14 right-4 z-[150] flex flex-col gap-2.5 pointer-events-none"
+    >
       {toasts.slice(-5).map((item) => (
         <div key={item.id} className="pointer-events-auto">
           <ToastCard item={item} />

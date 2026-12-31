@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ChevronLeft,
@@ -53,11 +53,27 @@ export function ScreenshotLightbox({
     return () => window.removeEventListener("keydown", onKey);
   }, [safeIdx, hasPrev, hasNext, onChangeIndex, onClose]);
 
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.2 : -0.2;
+      setZoom((z) => Math.max(0.5, Math.min(4, +(z + delta).toFixed(2))));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [current]);
+
   if (!current) return null;
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[140] bg-black/92 backdrop-blur-md flex flex-col select-none"
+      role="dialog"
+      aria-modal="true"
+      className="force-dark fixed inset-0 z-[110] bg-black/92 backdrop-blur-md flex flex-col select-none"
       onClick={onClose}
     >
       {/* Top toolbar (cleanly above everything, never covered by titlebar) */}
@@ -120,12 +136,8 @@ export function ScreenshotLightbox({
 
       {/* Main viewport with Prev / Next buttons */}
       <div
+        ref={viewportRef}
         className="flex-1 min-h-0 relative flex items-center justify-center overflow-auto p-6"
-        onWheel={(e) => {
-          e.preventDefault();
-          const delta = e.deltaY < 0 ? 0.2 : -0.2;
-          setZoom((z) => Math.max(0.5, Math.min(4, +(z + delta).toFixed(2))));
-        }}
       >
         <button
           type="button"

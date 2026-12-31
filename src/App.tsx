@@ -24,6 +24,8 @@ export function App() {
     queryFn: () => api.getOnboardingCompleted(),
   });
   const page = useAppStore((s) => s.page);
+  const selectedInstanceId = useAppStore((s) => s.selectedInstanceId);
+  const selectedProject = useAppStore((s) => s.selectedProject);
   const setPage = useAppStore((s) => s.setPage);
   const setCreateModalOpen = useAppStore((s) => s.setCreateModalOpen);
   const setLocale = useAppStore((s) => s.setLocale);
@@ -66,13 +68,15 @@ export function App() {
       .then((u) => {
         if (cancelled) u();
         else unlistenTask = u;
-      });
+      })
+      .catch(() => {});
     events
       .onInstanceLog((evt) => appendLog(evt))
       .then((u) => {
         if (cancelled) u();
         else unlistenLog = u;
-      });
+      })
+      .catch(() => {});
     events
       .onInstanceStatus((evt) => {
         setInstanceStatus(evt);
@@ -83,7 +87,8 @@ export function App() {
       .then((u) => {
         if (cancelled) u();
         else unlistenStatus = u;
-      });
+      })
+      .catch(() => {});
     events
       .onAuthStatus((statuses) => {
         queryClient.setQueryData(["auth-statuses"], statuses);
@@ -92,7 +97,8 @@ export function App() {
       .then((u) => {
         if (cancelled) u();
         else unlistenAuth = u;
-      });
+      })
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -146,17 +152,28 @@ export function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key.toLowerCase() === "n") {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (!isEditable && e.ctrlKey && e.key.toLowerCase() === "n") {
         e.preventDefault();
         setCreateModalOpen(true);
-      } else if (e.ctrlKey && e.key === ",") {
+      } else if (!isEditable && e.ctrlKey && e.key === ",") {
         e.preventDefault();
         setPage("settings");
       } else if (
         e.key === "F5" ||
         e.key === "F7" ||
         e.key === "F12" ||
-        (e.ctrlKey && ["r", "p", "s", "u", "f", "g", "h", "j", "+", "-", "=", "0"].includes(e.key.toLowerCase())) ||
+        (e.ctrlKey &&
+          (!isEditable || e.key.toLowerCase() !== "f") &&
+          ["r", "p", "s", "u", "f", "g", "h", "j", "+", "-", "=", "0"].includes(
+            e.key.toLowerCase()
+          )) ||
         (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
       ) {
         e.preventDefault();
@@ -187,9 +204,19 @@ export function App() {
     <AppShell>
       {page === "home" && <HomePage />}
       {page === "instances" && <InstancesPage />}
-      {page === "instance-detail" && <InstanceDetailPage />}
+      {page === "instance-detail" && (
+        <InstanceDetailPage key={selectedInstanceId ?? "none"} />
+      )}
       {page === "marketplace" && <MarketplacePage />}
-      {page === "marketplace-project" && <MarketplaceProjectPage />}
+      {page === "marketplace-project" && (
+        <MarketplaceProjectPage
+          key={
+            selectedProject
+              ? `${selectedProject.source}:${selectedProject.projectId}`
+              : "none"
+          }
+        />
+      )}
       {page === "lan" && <LanMultiplayerPage />}
       {page === "screenshots" && <ScreenshotsPage />}
       {page === "accounts" && <AccountsPage />}

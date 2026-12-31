@@ -1,24 +1,23 @@
-use std::io::{Read, Write};
-use std::sync::{Mutex, OnceLock};
-
-use serde_json::json;
+use std::sync::OnceLock;
 
 /// Lightweight native Discord Rich Presence IPC client over Windows Named Pipes (`\\.\pipe\discord-ipc-0..9`).
-/// Silently no-ops if Discord is not running or on unsupported platforms.
+/// Uses a single dedicated worker thread with an mpsc channel for strict FIFO ordering and zero thread leaks.
+#[cfg(windows)]
 const DISCORD_CLIENT_ID: &str = "1324777526731104356";
 
-struct RpcSession {
-    #[cfg(windows)]
-    pipe: std::fs::File,
-}
-
-fn rpc_slot() -> &'static Mutex<Option<RpcSession>> {
-    static SLOT: OnceLock<Mutex<Option<RpcSession>>> = OnceLock::new();
-    SLOT.get_or_init(|| Mutex::new(None))
+#[cfg(windows)]
+enum RpcCommand {
+    SetPlaying {
+        details: String,
+        state: String,
+        started: i64,
+    },
+    Clear,
 }
 
 #[cfg(windows)]
 fn write_frame(pipe: &mut std::fs::File, opcode: u32, payload: &serde_json::Value) -> bool {
+    use std::io::{Read, Write};
     let Ok(bytes) = serde_json::to_vec(payload) else {
         return false;
     };
@@ -29,7 +28,6 @@ fn write_frame(pipe: &mut std::fs::File, opcode: u32, payload: &serde_json::Valu
         return false;
     }
     let _ = pipe.flush();
-    // Drain single response frame non-critically
     let mut resp_hdr = [0u8; 8];
     if pipe.read_exact(&mut resp_hdr).is_ok() {
         let len = u32::from_le_bytes([resp_hdr[4], resp_hdr[5], resp_hdr[6], resp_hdr[7]]) as usize;
@@ -43,6 +41,7 @@ fn write_frame(pipe: &mut std::fs::File, opcode: u32, payload: &serde_json::Valu
 
 #[cfg(windows)]
 fn connect_pipe() -> Option<std::fs::File> {
+    use serde_json::json;
     use std::fs::OpenOptions;
     for i in 0..10 {
         let path = format!(r"\\.\pipe\discord-ipc-{}", i);
@@ -59,38 +58,72 @@ fn connect_pipe() -> Option<std::fs::File> {
     None
 }
 
+#[cfg(windows)]
+fn worker_tx() -> &'static std::sync::mpsc::Sender<RpcCommand> {
+    static TX: OnceLock<std::sync::mpsc::Sender<RpcCommand>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<RpcCommand>();
+        let _ = std::thread::Builder::new()
+            .name("supex-discord-rpc".into())
+            .spawn(move || {
+                use serde_json::json;
+                let mut pipe_opt: Option<std::fs::File> = None;
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        RpcCommand::SetPlaying {
+                            details,
+                            state,
+                            started,
+                        } => {
+                            if pipe_opt.is_none() {
+                                pipe_opt = connect_pipe();
+                            }
+                            if let Some(ref mut pipe) = pipe_opt {
+                                let payload = json!({
+                                    "cmd": "SET_ACTIVITY",
+                                    "args": {
+                                        "pid": std::process::id(),
+                                        "activity": {
+                                            "details": details,
+                                            "state": state,
+                                            "timestamps": { "start": started }
+                                        }
+                                    },
+                                    "nonce": uuid::Uuid::new_v4().to_string()
+                                });
+                                if !write_frame(pipe, 1, &payload) {
+                                    pipe_opt = None;
+                                }
+                            }
+                        }
+                        RpcCommand::Clear => {
+                            if let Some(ref mut pipe) = pipe_opt {
+                                let payload = json!({
+                                    "cmd": "SET_ACTIVITY",
+                                    "args": {
+                                        "pid": std::process::id(),
+                                        "activity": serde_json::Value::Null
+                                    },
+                                    "nonce": uuid::Uuid::new_v4().to_string()
+                                });
+                                let _ = write_frame(pipe, 1, &payload);
+                            }
+                            pipe_opt = None;
+                        }
+                    }
+                }
+            });
+        tx
+    })
+}
+
 pub fn set_playing_activity(instance_name: &str, mc_version: &str, loader: &str) {
     #[cfg(windows)]
     {
-        let details = format!("Minecraft {} ({})", mc_version, loader);
-        let state_text = format!("Playing {}", instance_name);
-        let started = chrono::Utc::now().timestamp();
-        std::thread::spawn(move || {
-            let Ok(mut guard) = rpc_slot().lock() else {
-                return;
-            };
-            if guard.is_none() {
-                if let Some(pipe) = connect_pipe() {
-                    *guard = Some(RpcSession { pipe });
-                }
-            }
-            if let Some(ref mut sess) = *guard {
-                let payload = json!({
-                    "cmd": "SET_ACTIVITY",
-                    "args": {
-                        "pid": std::process::id(),
-                        "activity": {
-                            "details": details,
-                            "state": state_text,
-                            "timestamps": { "start": started }
-                        }
-                    },
-                    "nonce": uuid::Uuid::new_v4().to_string()
-                });
-                if !write_frame(&mut sess.pipe, 1, &payload) {
-                    *guard = None;
-                }
-            }
+        let _ = worker_tx().send(RpcCommand::SetPlaying {
+            details: format!("Minecraft {} ({})", mc_version, loader),
+            state: format!("Playing {}", instance_name),
+            started: chrono::Utc::now().timestamp(),
         });
     }
     #[cfg(not(windows))]
@@ -102,22 +135,6 @@ pub fn set_playing_activity(instance_name: &str, mc_version: &str, loader: &str)
 pub fn clear_activity() {
     #[cfg(windows)]
     {
-        std::thread::spawn(|| {
-            let Ok(mut guard) = rpc_slot().lock() else {
-                return;
-            };
-            if let Some(ref mut sess) = *guard {
-                let payload = json!({
-                    "cmd": "SET_ACTIVITY",
-                    "args": {
-                        "pid": std::process::id(),
-                        "activity": serde_json::Value::Null
-                    },
-                    "nonce": uuid::Uuid::new_v4().to_string()
-                });
-                let _ = write_frame(&mut sess.pipe, 1, &payload);
-            }
-            *guard = None;
-        });
+        let _ = worker_tx().send(RpcCommand::Clear);
     }
 }

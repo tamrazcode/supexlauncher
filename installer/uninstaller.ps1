@@ -214,7 +214,8 @@ function Invoke-SupexUninstall {
   }
 
   $escapedDir = $InstallDir.Replace("'", "''")
-  $cleanup = "Start-Sleep -Milliseconds 1200; for (`$i = 0; `$i -lt 15 -and (Test-Path -LiteralPath '$escapedDir'); `$i++) { Remove-Item -LiteralPath '$escapedDir' -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 400 }"
+  # Only remove known Supex launcher files and then remove the directory only if it is empty
+  $cleanup = "Start-Sleep -Milliseconds 1200; for (`$i = 0; `$i -lt 15; `$i++) { foreach (`$f in @('supex.exe','supex.ico','uninstall.ps1')) { `$p = Join-Path '$escapedDir' `$f; if (Test-Path -LiteralPath `$p) { Remove-Item -LiteralPath `$p -Force -ErrorAction SilentlyContinue } }; if ((Test-Path -LiteralPath '$escapedDir') -and -not (Get-ChildItem -LiteralPath '$escapedDir' -Force -ErrorAction SilentlyContinue)) { Remove-Item -LiteralPath '$escapedDir' -Force -ErrorAction SilentlyContinue; break }; Start-Sleep -Milliseconds 400 }"
   Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cleanup | Out-Null
 }
 

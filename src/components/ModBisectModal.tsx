@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -29,13 +29,16 @@ export function ModBisectModal({
   const pushToast = useAppStore((s) => s.pushToast);
   const queryClient = useQueryClient();
 
-  const initialEnabled = useMemo(
+  const currentEnabled = useMemo(
     () =>
       mods
         .filter((m) => m.enabled)
         .map((m) => m.fileName.replace(/\.disabled$/i, "")),
     [mods]
   );
+
+  // Snapshot initially enabled mods once when bisect starts so mid-bisect refetches never corrupt restore
+  const initialSnapshotRef = useRef<string[]>([]);
 
   const [started, setStarted] = useState(false);
   const [suspects, setSuspects] = useState<string[]>([]);
@@ -44,9 +47,37 @@ export function ModBisectModal({
   const [culprit, setCulprit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (!open) {
+      setStarted(false);
+      setSuspects([]);
+      setActiveHalf([]);
+      setStep(0);
+      setCulprit(null);
+      initialSnapshotRef.current = [];
+      return;
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !started && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, started, busy, onClose]);
+
   if (!open) return null;
 
-  const estimatedSteps = Math.max(1, Math.ceil(Math.log2(Math.max(2, initialEnabled.length))));
+  const baselineCount = started
+    ? initialSnapshotRef.current.length
+    : currentEnabled.length;
+  const estimatedSteps = Math.max(
+    1,
+    Math.ceil(Math.log2(Math.max(2, baselineCount)))
+  );
+
+  const startBisect = async () => {
+    initialSnapshotRef.current = [...currentEnabled];
+    await applyHalf(currentEnabled, 1);
+  };
 
   const applyHalf = async (list: string[], nextStep: number) => {
     setBusy(true);
@@ -85,9 +116,13 @@ export function ModBisectModal({
   const handleRestoreAll = async (excludeCulprit?: string) => {
     setBusy(true);
     try {
+      const baseline =
+        initialSnapshotRef.current.length > 0
+          ? initialSnapshotRef.current
+          : currentEnabled;
       const restored = excludeCulprit
-        ? initialEnabled.filter((f) => f !== excludeCulprit)
-        : initialEnabled;
+        ? baseline.filter((f) => f !== excludeCulprit)
+        : baseline;
       await api.setModsEnabledBatch(instanceId, restored);
       await queryClient.invalidateQueries({
         queryKey: ["instance-resources", instanceId, "mod"],
@@ -114,14 +149,16 @@ export function ModBisectModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={() => {
-        if (!started) onClose();
+        if (!started && !busy) onClose();
       }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl border border-white/15 bg-[#101218] p-6 space-y-5 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
+        className="w-full max-w-lg rounded-3xl obsidian-modal p-6 space-y-5"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-white flex items-center gap-2">
@@ -143,7 +180,7 @@ export function ModBisectModal({
           <div className="space-y-4">
             <p className="text-xs text-zinc-300 leading-relaxed">
               Лаунчер запомнит текущее состояние всех{" "}
-              <strong className="text-white">{initialEnabled.length}</strong>{" "}
+              <strong className="text-white">{currentEnabled.length}</strong>{" "}
               включённых модов, разделит их пополам и поможет найти виновника краша примерно за{" "}
               <strong className="text-white">{estimatedSteps} шагов</strong>. Вы сами запускаете тест и отмечаете результат; в любой момент можно вернуть всё как было.
             </p>
@@ -157,8 +194,8 @@ export function ModBisectModal({
               </button>
               <button
                 type="button"
-                disabled={busy || initialEnabled.length < 2}
-                onClick={() => applyHalf(initialEnabled, 1)}
+                disabled={busy || currentEnabled.length < 2}
+                onClick={startBisect}
                 className="btn-luminous px-5 py-2 text-xs"
               >
                 Начать поиск
@@ -211,8 +248,18 @@ export function ModBisectModal({
 
             <button
               type="button"
-              onClick={() => api.launchInstance(instanceId)}
-              className="w-full py-2.5 rounded-2xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-extrabold inline-flex items-center justify-center gap-2 transition cursor-pointer"
+              onClick={async () => {
+                try {
+                  await api.launchInstance(instanceId);
+                } catch (err) {
+                  pushToast({
+                    type: "error",
+                    title: "Ошибка запуска теста",
+                    description: formatError(err),
+                  });
+                }
+              }}
+              className="btn-luminous w-full py-2.5 rounded-2xl text-xs font-extrabold inline-flex items-center justify-center gap-2"
             >
               <Play className="w-3.5 h-3.5 fill-current" />
               Запустить тест Minecraft

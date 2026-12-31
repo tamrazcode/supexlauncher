@@ -123,14 +123,24 @@ export function MarketplaceProjectPage() {
     null;
 
   const detailsQuery = useQuery({
-    queryKey: ["mp-details", selected?.source, selected?.projectId],
+    queryKey: [
+      "mp-details",
+      selected?.source,
+      selected?.projectId,
+      selected?.source === "curseforge"
+        ? Boolean(settingsQuery.data?.curseforgeApiKey)
+        : true,
+    ],
     queryFn: () =>
       api.marketplaceGetProjectDetails(
         selected!.source,
         selected!.projectId,
         settingsQuery.data?.curseforgeApiKey ?? null
       ),
-    enabled: Boolean(selected),
+    enabled: Boolean(
+      selected &&
+        (selected.source !== "curseforge" || settingsQuery.isSuccess)
+    ),
   });
 
   const versionsQuery = useQuery({
@@ -148,6 +158,7 @@ export function MarketplaceProjectPage() {
     if (pt === "shader") return "shaderpack";
     if (pt === "resourcepack") return "resourcepack";
     if (pt === "datapack") return "datapack";
+    if (pt === "plugin") return "plugin";
     return "mod";
   }, [details?.projectType, selected?.projectType]);
   const isDatapack = !isModpack && resourceKind === "datapack";
@@ -319,6 +330,19 @@ export function MarketplaceProjectPage() {
     }
   };
 
+  const sortedVersions = useMemo(() => {
+    const raw = details?.gameVersions ?? [];
+    return [...raw].reverse();
+  }, [details?.gameVersions]);
+
+  const visibleGameVersions = showAllVersions
+    ? sortedVersions
+    : sortedVersions.slice(0, 12);
+
+  const envBadges = details
+    ? formatEnvLabel(details.clientSide, details.serverSide)
+    : [];
+
   if (!selected) {
     return (
       <button
@@ -429,19 +453,6 @@ export function MarketplaceProjectPage() {
       setInstallingVersionId(null);
     }
   };
-
-  const sortedVersions = useMemo(() => {
-    const raw = details?.gameVersions ?? [];
-    return [...raw].reverse();
-  }, [details?.gameVersions]);
-
-  const visibleGameVersions = showAllVersions
-    ? sortedVersions
-    : sortedVersions.slice(0, 12);
-
-  const envBadges = details
-    ? formatEnvLabel(details.clientSide, details.serverSide)
-    : [];
 
   return (
     <div className="space-y-5">

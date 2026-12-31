@@ -34,6 +34,10 @@ function renderHeadToDataUrl(url: string): Promise<string> {
         ctx.drawImage(img, unit * 5, unit, unit, unit, 0, 0, outSize, outSize);
 
         const dataUrl = canvas.toDataURL("image/png");
+        if (headCache.size >= 100) {
+          const oldestKey = headCache.keys().next().value;
+          if (oldestKey !== undefined) headCache.delete(oldestKey);
+        }
         headCache.set(url, dataUrl);
         resolve(dataUrl);
       } catch (e) {

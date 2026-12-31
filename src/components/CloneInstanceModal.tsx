@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Copy, Loader2, X } from "lucide-react";
 import type { Instance } from "../lib/types";
@@ -33,6 +33,26 @@ export function CloneInstanceModal({
   const [copyScreenshots, setCopyScreenshots] = useState(false);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (!instance) return;
+    setNewName(`${instance.name} (Копия)`);
+    setCopyMods(true);
+    setCopyResourcepacks(true);
+    setCopyShaderpacks(true);
+    setCopyConfigs(true);
+    setCopyWorlds(false);
+    setCopyScreenshots(false);
+  }, [instance?.id]);
+
+  useEffect(() => {
+    if (!instance) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [instance, busy, onClose]);
+
   if (!instance) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -65,13 +85,17 @@ export function CloneInstanceModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-      onClick={onClose}
+      className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={() => {
+        if (!busy) onClose();
+      }}
     >
       <form
+        role="dialog"
+        aria-modal="true"
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-3xl border border-white/15 bg-[#101218] p-6 space-y-5 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
+        className="w-full max-w-md rounded-3xl obsidian-modal p-6 space-y-5"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-base font-bold text-white flex items-center gap-2">

@@ -327,12 +327,14 @@ export function CommandPalette() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[1000] bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[14vh] px-4"
+      className="fixed inset-0 z-[80] bg-black/65 backdrop-blur-sm flex items-start justify-center pt-[14vh] px-4"
       onClick={() => setOpen(false)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl rounded-3xl border border-white/15 bg-[#101218] shadow-[0_32px_90px_rgba(0,0,0,0.85)] overflow-hidden"
+        className="w-full max-w-xl rounded-3xl obsidian-modal overflow-hidden"
       >
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.08]">
           <Search className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -414,7 +416,7 @@ export function CommandPalette() {
                           e.stopPropagation();
                           item.onSecondary?.();
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-zinc-950 text-[11px] font-bold hover:bg-zinc-200 transition cursor-pointer shrink-0"
+                        className="btn-luminous inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold shrink-0"
                       >
                         <Play className="w-3 h-3 fill-current" />
                         {item.actionLabel ?? "Запуск"}

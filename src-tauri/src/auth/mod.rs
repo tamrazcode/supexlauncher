@@ -516,6 +516,14 @@ pub fn upsert_microsoft_account(
     db: &Database,
     auth: &MicrosoftAuthResult,
 ) -> AppResult<Account> {
+    upsert_microsoft_account_inner(db, auth, true)
+}
+
+fn upsert_microsoft_account_inner(
+    db: &Database,
+    auth: &MicrosoftAuthResult,
+    set_active: bool,
+) -> AppResult<Account> {
     let norm_uuid = normalize_uuid(&auth.profile.id)?;
     let active_skin = auth
         .profile
@@ -552,21 +560,39 @@ pub fn upsert_microsoft_account(
             .optional()?;
 
         if let Some(id) = existing_id {
-            conn.execute("UPDATE accounts SET is_active = 0", [])?;
-            conn.execute(
-                "UPDATE accounts SET username = ?1, skin_url = ?2, skin_model = ?3, cape_url = ?4, is_active = 1, last_used_at = ?5 WHERE id = ?6",
-                params![auth.profile.name, skin_url, skin_model, cape_url, now, id],
-            )?;
+            if set_active {
+                conn.execute("UPDATE accounts SET is_active = 0", [])?;
+                conn.execute(
+                    "UPDATE accounts SET username = ?1, skin_url = ?2, skin_model = ?3, cape_url = ?4, is_active = 1, last_used_at = ?5 WHERE id = ?6",
+                    params![auth.profile.name, skin_url, skin_model, cape_url, now, id],
+                )?;
+            } else {
+                conn.execute(
+                    "UPDATE accounts SET username = ?1, skin_url = ?2, skin_model = ?3, cape_url = ?4 WHERE id = ?5",
+                    params![auth.profile.name, skin_url, skin_model, cape_url, id],
+                )?;
+            }
             Ok(id)
         } else {
             let id = Uuid::new_v4().to_string();
-            conn.execute("UPDATE accounts SET is_active = 0", [])?;
+            if set_active {
+                conn.execute("UPDATE accounts SET is_active = 0", [])?;
+            }
             conn.execute(
                 "INSERT INTO accounts (
                     id, account_type, username, uuid, yggdrasil_url, skin_url, skin_model,
                     cape_url, is_active, created_at, last_used_at
-                 ) VALUES (?1, 'microsoft', ?2, ?3, NULL, ?4, ?5, ?6, 1, ?7, ?7)",
-                params![id, auth.profile.name, norm_uuid, skin_url, skin_model, cape_url, now],
+                 ) VALUES (?1, 'microsoft', ?2, ?3, NULL, ?4, ?5, ?6, ?7, ?8, ?8)",
+                params![
+                    id,
+                    auth.profile.name,
+                    norm_uuid,
+                    skin_url,
+                    skin_model,
+                    cape_url,
+                    if set_active { 1 } else { 0 },
+                    now
+                ],
             )?;
             Ok(id)
         }
@@ -690,7 +716,13 @@ pub async fn resolve_launch_credentials(
                         _ => None,
                     }
                 } else {
-                    std::fs::read(skin_src).ok()
+                    // Only allow reading local skin files inside `<DataRoot>/skins/`
+                    let skins_dir = paths.root.join("skins");
+                    std::fs::canonicalize(skin_src)
+                        .ok()
+                        .zip(std::fs::canonicalize(&skins_dir).ok())
+                        .filter(|(target, root)| target.starts_with(root))
+                        .and_then(|(target, _)| std::fs::read(target).ok())
                 };
 
                 if let Some(png_bytes) = png_bytes_opt {
@@ -792,7 +824,7 @@ pub async fn resolve_launch_credentials(
                             return Err(err);
                         }
                     };
-                    let updated = upsert_microsoft_account(db, &refreshed)?;
+                    let updated = upsert_microsoft_account_inner(db, &refreshed, false)?;
                     mark_microsoft_session_valid(
                         db,
                         &updated.id,
@@ -901,7 +933,7 @@ pub async fn get_valid_microsoft_token(
                     return Err(err);
                 }
             };
-            let updated = upsert_microsoft_account(db, &refreshed)?;
+            let updated = upsert_microsoft_account_inner(db, &refreshed, false)?;
             mark_microsoft_session_valid(
                 db,
                 &updated.id,
@@ -1043,7 +1075,7 @@ async fn refresh_microsoft_account(
     match microsoft::refresh_microsoft_session(client, refresh_token).await {
         Ok(refreshed) => {
             let refreshed_expires = refreshed.tokens.expires_at;
-            match upsert_microsoft_account(db, &refreshed) {
+            match upsert_microsoft_account_inner(db, &refreshed, false) {
                 Ok(updated) => {
                     mark_microsoft_session_valid(
                         db,
@@ -1154,20 +1186,42 @@ pub async fn save_skin_to_library(
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
     let skin_bytes: Vec<u8> = if let Some(raw_url) = data_url.filter(|s| !s.trim().is_empty()) {
-        if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
-            let resp = client.get(raw_url.trim()).send().await?.error_for_status()?;
+        let trimmed = raw_url.trim();
+        if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            let parsed = reqwest::Url::parse(trimmed)
+                .map_err(|_| AppError::Validation("Некорректный URL скина".into()))?;
+            if parsed.scheme() != "https" {
+                return Err(AppError::Security("Скин по URL должен загружаться по HTTPS".into()));
+            }
+            let host = parsed.host_str().unwrap_or("").to_lowercase();
+            if host.is_empty()
+                || host == "localhost"
+                || host.ends_with(".local")
+                || host.parse::<std::net::IpAddr>().is_ok()
+            {
+                return Err(AppError::Security("Запрещённый хост для загрузки скина".into()));
+            }
+            let resp = client.get(parsed).send().await?.error_for_status()?;
             resp.bytes().await?.to_vec()
         } else {
-            let b64 = raw_url
+            let b64 = trimmed
                 .split_once(',')
                 .map(|(_, b)| b)
-                .unwrap_or(&raw_url);
+                .unwrap_or(trimmed);
             BASE64
                 .decode(b64.trim())
                 .map_err(|_| AppError::Validation("Некорректные данные PNG скина".into()))?
         }
     } else if let Some(nick) = username_lookup.filter(|s| !s.trim().is_empty()) {
         let clean = nick.trim();
+        if clean.is_empty()
+            || clean.len() > 16
+            || !clean.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        {
+            return Err(AppError::Validation(
+                "Ник игрока должен содержать 1–16 латинских букв, цифр или _".into(),
+            ));
+        }
         let url = format!("https://mc-heads.net/skin/{}", clean);
         let resp = client.get(&url).send().await?.error_for_status()?;
         resp.bytes().await?.to_vec()
@@ -1177,9 +1231,13 @@ pub async fn save_skin_to_library(
         ));
     };
 
-    if skin_bytes.len() < 64 || skin_bytes.len() > 2 * 1024 * 1024 {
+    const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+    if skin_bytes.len() < 64
+        || skin_bytes.len() > 2 * 1024 * 1024
+        || !skin_bytes.starts_with(PNG_MAGIC)
+    {
         return Err(AppError::Validation(
-            "Файл скина повреждён или превышает 2 МБ".into(),
+            "Файл скина должен быть корректным PNG (до 2 МБ)".into(),
         ));
     }
 

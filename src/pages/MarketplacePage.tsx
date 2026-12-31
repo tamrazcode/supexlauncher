@@ -73,6 +73,7 @@ function formatRelativeDate(iso: string | null, locale?: string): string {
 export function MarketplacePage() {
   const pushToast = useAppStore((s) => s.pushToast);
   const removeToast = useAppStore((s) => s.removeToast);
+  const locale = useAppStore((s) => s.locale);
   const openInstance = useAppStore((s) => s.openInstance);
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
   const queryClient = useQueryClient();
@@ -486,11 +487,11 @@ export function MarketplacePage() {
                 <span>
                   Найдено сборок:{" "}
                   <strong className="font-mono text-zinc-200">
-                    {totalHits.toLocaleString("ru-RU")}
+                    {totalHits.toLocaleString(locale || undefined)}
                   </strong>
                 </span>
                 <span className="font-mono">
-                  Страница {page} / {totalPages.toLocaleString("ru-RU")}
+                  Страница {page} / {totalPages.toLocaleString(locale || undefined)}
                 </span>
               </div>
             <div

@@ -162,7 +162,10 @@ export function AccountsPage() {
       });
 
       const intervalMs = Math.max(3000, (info.interval || 5) * 1000);
+      let inFlight = false;
       pollTimerRef.current = window.setInterval(async () => {
+        if (inFlight) return;
+        inFlight = true;
         try {
           const acc = await api.msPollDeviceCode(info.deviceCode);
           if (acc) {
@@ -184,6 +187,8 @@ export function AccountsPage() {
             title: "Ошибка входа Microsoft",
             description: formatError(err),
           });
+        } finally {
+          inFlight = false;
         }
       }, intervalMs);
     } catch (err) {
@@ -311,7 +316,7 @@ export function AccountsPage() {
       try {
         if (selectedAccount.accountType === "microsoft") {
           const b64 = dataUrl.split(",")[1] ?? "";
-          await api.uploadMicrosoftSkin(selectedAccount.id, skinModel, b64);
+          await api.uploadMicrosoftSkin(selectedAccount.id, b64, skinModel);
           await queryClient.invalidateQueries({
             queryKey: ["ms-profile", selectedAccount.id],
           });
@@ -925,15 +930,19 @@ export function AccountsPage() {
       {addModalOpen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[1000] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[80] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
             onClick={() => {
               stopMsPolling();
+              setDeviceCode(null);
+              setYggPending(null);
               setAddModalOpen(false);
             }}
           >
             <div
+              role="dialog"
+              aria-modal="true"
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-md rounded-3xl border border-white/15 bg-[#101218] p-6 space-y-5 shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
+              className="w-full max-w-md rounded-3xl obsidian-modal p-6 space-y-5"
             >
               <div className="flex items-center justify-between">
                 <h2 className="text-base font-bold text-white">
@@ -943,6 +952,8 @@ export function AccountsPage() {
                   type="button"
                   onClick={() => {
                     stopMsPolling();
+                    setDeviceCode(null);
+                    setYggPending(null);
                     setAddModalOpen(false);
                   }}
                   className="p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/[0.08] cursor-pointer"

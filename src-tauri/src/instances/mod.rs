@@ -719,6 +719,8 @@ pub fn clone_instance(
             group_name: None,
             description: None,
             icon_path: cloned_icon_path,
+            clear_icon: Some(false),
+            clear_java_path: Some(false),
             mc_version: None,
             loader_type: None,
             loader_version: None,

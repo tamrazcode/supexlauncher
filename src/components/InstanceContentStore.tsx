@@ -505,7 +505,7 @@ export function InstanceContentStore({
                           type="button"
                           disabled={installingId === proj.id}
                           onClick={(e) => handleInstall(e, proj.id, proj.title)}
-                          className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold transition cursor-pointer"
+                          className="btn-luminous group inline-flex items-center gap-1.5 px-3.5 py-1.5 disabled:opacity-50 text-xs font-bold"
                         >
                           {installingId === proj.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
