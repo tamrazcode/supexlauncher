@@ -44,9 +44,19 @@ pub struct InstanceStatusEvent {
     pub message: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessStats {
+    pub pid: u32,
+    pub memory_mb: u64,
+    pub cpu_percent: f32,
+    pub uptime_secs: u64,
+}
+
 struct RunningEntry {
     kill_tx: Option<oneshot::Sender<()>>,
     pid: Option<u32>,
+    started_at: Instant,
 }
 
 #[derive(Clone, Default)]
@@ -69,6 +79,19 @@ impl ProcessRegistry {
         map.keys().cloned().collect()
     }
 
+    pub(crate) fn register_external(
+        &self,
+        instance_id: String,
+        pid: Option<u32>,
+        kill_tx: oneshot::Sender<()>,
+    ) {
+        self.insert(instance_id, pid, kill_tx);
+    }
+
+    pub(crate) fn unregister_external(&self, instance_id: &str) {
+        self.remove(instance_id);
+    }
+
     fn insert(&self, instance_id: String, pid: Option<u32>, kill_tx: oneshot::Sender<()>) {
         let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
         map.insert(
@@ -76,8 +99,27 @@ impl ProcessRegistry {
             RunningEntry {
                 kill_tx: Some(kill_tx),
                 pid,
+                started_at: Instant::now(),
             },
         );
+    }
+
+    pub fn get_stats(&self, instance_id: &str) -> Option<ProcessStats> {
+        let (pid, uptime_secs) = {
+            let map = self.running.lock().ok()?;
+            let entry = map.get(instance_id)?;
+            (entry.pid?, entry.started_at.elapsed().as_secs())
+        };
+        let mut sys = sysinfo::System::new();
+        let spid = sysinfo::Pid::from_u32(pid);
+        sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[spid]), true);
+        let proc = sys.process(spid)?;
+        Some(ProcessStats {
+            pid,
+            memory_mb: proc.memory() / (1024 * 1024),
+            cpu_percent: proc.cpu_usage(),
+            uptime_secs,
+        })
     }
 
     fn remove(&self, instance_id: &str) {
@@ -258,6 +300,19 @@ fn with_vanilla_client_in_ignore_list(arg: &str, vanilla_jar_name: &str) -> Stri
     }
 }
 
+fn supports_modern_quick_play(mc_version: &str) -> bool {
+    let parts: Vec<u32> = mc_version
+        .split(['.', '-'])
+        .take(2)
+        .filter_map(|p| p.parse::<u32>().ok())
+        .collect();
+    match parts.as_slice() {
+        [major, ..] if *major >= 26 => true,
+        [1, minor, ..] if *minor >= 20 => true,
+        _ => false,
+    }
+}
+
 pub fn build_classpath_string(entries: &[PathBuf]) -> String {
     let sep = if cfg!(windows) { ";" } else { ":" };
     entries
@@ -276,6 +331,7 @@ pub async fn launch_instance(
     registry: ProcessRegistry,
     instance_id: String,
     account_id_override: Option<String>,
+    quick_play_server_override: Option<String>,
 ) -> AppResult<()> {
     if registry.is_running(&instance_id) {
         return Err(AppError::Launch("Instance is already running".into()));
@@ -283,6 +339,13 @@ pub async fn launch_instance(
 
     let instance: Instance = instances::get_instance(&db, &paths, &instance_id)?
         .ok_or_else(|| AppError::NotFound(format!("Instance {} not found", instance_id)))?;
+
+    if crate::servers::is_server_loader(&instance.loader_type) {
+        return crate::servers::launch_server_instance(
+            app, db, paths, downloader, registry, instance,
+        )
+        .await;
+    }
 
     let settings: AppSettings = db.load_app_settings(&paths.root)?;
 
@@ -635,7 +698,21 @@ pub async fn launch_instance(
         .jvm_preset
         .as_deref()
         .unwrap_or(settings.default_jvm_preset.as_str());
-    final_args.extend(crate::config::jvm_preset_flags(preset_name));
+    let effective_preset = if preset_name == "zgc" && required_java < 21 {
+        emit_log(
+            &app,
+            &instance_id,
+            "launcher",
+            format!(
+                "[Supex] Generational ZGC requires Java 21+, falling back to Aikar G1GC for Java {}",
+                required_java
+            ),
+        );
+        "aikar"
+    } else {
+        preset_name
+    };
+    final_args.extend(crate::config::jvm_preset_flags(effective_preset));
     final_args.extend(launch_auth.extra_jvm_args);
 
     // Custom JVM args (global + instance)
@@ -695,22 +772,46 @@ pub async fn launch_instance(
         final_args.push("--fullscreen".to_string());
     }
 
-    // Quick Play (MC 1.20+ --quickPlaySingleplayer / --quickPlayMultiplayer)
-    if let (Some(qp_type), Some(qp_target)) =
+    // Quick Play (override or per-instance; supports both MC 1.20+ --quickPlayMultiplayer and legacy --server/--port)
+    let effective_qp: Option<(&str, String)> = if let Some(srv) =
+        quick_play_server_override.filter(|s| !s.trim().is_empty())
+    {
+        Some(("multiplayer", srv.trim().to_string()))
+    } else if let (Some(qp_type), Some(qp_target)) =
         (&instance.quick_play_type, &instance.quick_play_target)
     {
         if !qp_target.trim().is_empty() {
-            match qp_type.as_str() {
-                "singleplayer" => {
-                    final_args.push("--quickPlaySingleplayer".to_string());
-                    final_args.push(qp_target.trim().to_string());
-                }
-                "multiplayer" => {
-                    final_args.push("--quickPlayMultiplayer".to_string());
-                    final_args.push(qp_target.trim().to_string());
-                }
-                _ => {}
+            Some((qp_type.as_str(), qp_target.trim().to_string()))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if let Some((qp_type, qp_target)) = effective_qp {
+        let supports_quick_play = supports_modern_quick_play(&instance.mc_version);
+        match qp_type {
+            "singleplayer" if supports_quick_play => {
+                final_args.push("--quickPlaySingleplayer".to_string());
+                final_args.push(qp_target);
             }
+            "multiplayer" => {
+                if supports_quick_play {
+                    final_args.push("--quickPlayMultiplayer".to_string());
+                    final_args.push(qp_target);
+                } else {
+                    let (h, p) = match qp_target.rsplit_once(':') {
+                        Some((host, port)) => (host, port),
+                        None => (qp_target.as_str(), "25565"),
+                    };
+                    final_args.push("--server".to_string());
+                    final_args.push(h.to_string());
+                    final_args.push("--port".to_string());
+                    final_args.push(p.to_string());
+                }
+            }
+            _ => {}
         }
     }
 
@@ -781,6 +882,14 @@ pub async fn launch_instance(
     let started = Instant::now();
 
     emit_status(&app, &instance_id, "running", None, None);
+    let rpc_enabled = settings.discord_rpc_enabled;
+    if rpc_enabled {
+        crate::discord::set_playing_activity(
+            &instance.name,
+            &instance.mc_version,
+            &instance.loader_type,
+        );
+    }
 
     // Stream stdout
     if let Some(out) = stdout {
@@ -828,6 +937,9 @@ pub async fn launch_instance(
         };
 
         registry_clone.remove(&inst_id);
+        if rpc_enabled {
+            crate::discord::clear_activity();
+        }
         let elapsed = started.elapsed().as_secs() as i64;
         let _ = instances::record_launch_end(&db_clone, &history_id, &inst_id, elapsed, exit_code);
 

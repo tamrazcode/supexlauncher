@@ -3,14 +3,17 @@ pub mod commands;
 pub mod config;
 pub mod db;
 pub mod diagnostics;
+pub mod discord;
 pub mod downloader;
 pub mod error;
 pub mod i18n;
+pub mod import;
 pub mod instances;
 pub mod java;
 pub mod launcher;
 pub mod marketplace;
 pub mod p2p;
+pub mod servers;
 pub mod storage;
 pub mod updater;
 pub mod versions;
@@ -254,6 +257,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_system_locale,
             commands::get_app_settings,
             commands::update_app_settings,
             commands::get_system_info,
@@ -277,6 +281,14 @@ pub fn run() {
             commands::upload_microsoft_skin,
             commands::set_microsoft_cape,
             commands::set_offline_skin,
+            commands::list_saved_skins,
+            commands::save_skin_to_library,
+            commands::delete_saved_skin,
+            commands::apply_saved_skin,
+            commands::list_all_screenshots,
+            commands::copy_image_to_clipboard,
+            commands::upload_screenshot_to_catbox,
+            commands::delete_screenshot_file,
             commands::fetch_mc_versions,
             commands::list_java_runtimes,
             commands::detect_java_runtimes,
@@ -289,6 +301,14 @@ pub fn run() {
             commands::delete_instance,
             commands::set_instance_icon,
             commands::clone_instance,
+            commands::scan_external_launchers,
+            commands::import_external_instance,
+            commands::import_curseforge_zip,
+            commands::create_mod_snapshot,
+            commands::list_mod_snapshots,
+            commands::restore_mod_snapshot,
+            commands::set_mods_enabled_batch,
+            commands::get_instance_process_stats,
             commands::launch_instance,
             commands::kill_instance,
             commands::get_running_instances,
@@ -306,9 +326,12 @@ pub fn run() {
             commands::run_storage_gc,
             commands::marketplace_search,
             commands::lookup_modrinth_by_hashes,
+            commands::marketplace_get_projects_batch,
             commands::marketplace_get_versions,
             commands::marketplace_get_project_details,
             commands::marketplace_install_modpack,
+            commands::check_modpack_update,
+            commands::apply_modpack_update,
             commands::marketplace_install_project,
             commands::check_instance_mod_updates,
             commands::update_instance_mods,
@@ -327,7 +350,18 @@ pub fn run() {
             commands::analyze_crash_log,
             commands::upload_log_to_mclogs,
             commands::discover_lan_worlds,
+            commands::send_server_command,
+            commands::read_server_properties,
+            commands::write_server_properties,
             commands::broadcast_lan_world,
+            commands::start_p2p_tunnel,
+            commands::stop_p2p_tunnel,
+            commands::get_p2p_tunnel_status,
+            commands::join_p2p_room,
+            commands::leave_p2p_room,
+            commands::get_joined_p2p_room,
+            commands::export_instance_share_code,
+            commands::import_instance_share_code,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Supex");

@@ -8,13 +8,16 @@ import type {
   CrashAnalysis,
   CreateInstanceRequest,
   CreateOfflineAccountRequest,
+  DetectedExternalInstance,
   DeviceCodeInfo,
   GcReport,
+  GlobalScreenshotInfo,
   InstalledResource,
   Instance,
   InstanceLogEvent,
   InstanceStatusEvent,
   JavaRuntime,
+  JoinedRoomInfo,
   LanWorldAnnouncement,
   LoaderVersionInfo,
   MarketplaceProjectDetails,
@@ -24,8 +27,13 @@ import type {
   McProfile,
   ModUpdateItem,
   ModUpdateReport,
+  ModpackUpdateInfo,
   ModrinthHashProject,
+  ModSnapshot,
+  P2pTunnelInfo,
+  ProcessStats,
   ResourceKind,
+  SavedSkin,
   ScreenshotInfo,
   ServerPingResult,
   StorageBreakdown,
@@ -49,6 +57,7 @@ export function formatError(err: unknown): string {
 
 export const api = {
   // System & Settings
+  getSystemLocale: () => invoke<string>("get_system_locale"),
   getAppSettings: () => invoke<AppSettings>("get_app_settings"),
   updateAppSettings: (settings: AppSettings) =>
     invoke<AppSettings>("update_app_settings", { settings }),
@@ -124,13 +133,64 @@ export const api = {
     id: string,
     newName: string,
     copyWorlds: boolean,
-    copyConfigs: boolean
+    copyConfigs: boolean,
+    opts?: {
+      copyMods?: boolean;
+      copyResourcepacks?: boolean;
+      copyShaderpacks?: boolean;
+      copyScreenshots?: boolean;
+    }
   ) =>
-    invoke<Instance>("clone_instance", { id, newName, copyWorlds, copyConfigs }),
+    invoke<Instance>("clone_instance", {
+      id,
+      newName,
+      copyWorlds,
+      copyConfigs,
+      copyMods: opts?.copyMods ?? true,
+      copyResourcepacks: opts?.copyResourcepacks ?? true,
+      copyShaderpacks: opts?.copyShaderpacks ?? true,
+      copyScreenshots: opts?.copyScreenshots ?? false,
+    }),
+  scanExternalLaunchers: () =>
+    invoke<DetectedExternalInstance[]>("scan_external_launchers"),
+  importExternalInstance: (args: {
+    sourcePath: string;
+    name: string;
+    mcVersion: string;
+    loaderType: string;
+    loaderVersion?: string | null;
+  }) => invoke<Instance>("import_external_instance", args),
+  importCurseforgeZip: (zipPath: string, nameOverride?: string | null) =>
+    invoke<Instance>("import_curseforge_zip", {
+      zipPath,
+      nameOverride: nameOverride ?? null,
+    }),
+  createModSnapshot: (instanceId: string, label: string) =>
+    invoke<ModSnapshot>("create_mod_snapshot", { instanceId, label }),
+  listModSnapshots: (instanceId: string) =>
+    invoke<ModSnapshot[]>("list_mod_snapshots", { instanceId }),
+  restoreModSnapshot: (instanceId: string, snapshotId: string) =>
+    invoke<number>("restore_mod_snapshot", { instanceId, snapshotId }),
+  setModsEnabledBatch: (instanceId: string, enabledFiles: string[]) =>
+    invoke<void>("set_mods_enabled_batch", { instanceId, enabledFiles }),
+  getInstanceProcessStats: (instanceId: string) =>
+    invoke<ProcessStats | null>("get_instance_process_stats", { instanceId }),
+  checkModpackUpdate: (instanceId: string) =>
+    invoke<ModpackUpdateInfo | null>("check_modpack_update", { instanceId }),
+  applyModpackUpdate: (instanceId: string, versionId: string) =>
+    invoke<Instance>("apply_modpack_update", { instanceId, versionId }),
 
   // Launch & Tasks
-  launchInstance: (instanceId: string, accountId?: string | null) =>
-    invoke<void>("launch_instance", { instanceId, accountId: accountId ?? null }),
+  launchInstance: (
+    instanceId: string,
+    accountId?: string | null,
+    quickPlayServer?: string | null
+  ) =>
+    invoke<void>("launch_instance", {
+      instanceId,
+      accountId: accountId ?? null,
+      quickPlayServer: quickPlayServer ?? null,
+    }),
   killInstance: (instanceId: string) => invoke<void>("kill_instance", { instanceId }),
   getRunningInstances: () => invoke<string[]>("get_running_instances"),
   cancelTask: (taskId: string) => invoke<boolean>("cancel_task", { taskId }),
@@ -184,6 +244,10 @@ export const api = {
   lookupModrinthByHashes: (hashes: string[]) =>
     invoke<Record<string, ModrinthHashProject>>("lookup_modrinth_by_hashes", {
       hashes,
+    }),
+  marketplaceGetProjectsBatch: (projectIds: string[]) =>
+    invoke<ModrinthHashProject[]>("marketplace_get_projects_batch", {
+      projectIds,
     }),
   marketplaceGetVersions: (
     projectId: string,
@@ -254,6 +318,24 @@ export const api = {
     invoke<void>("delete_instance_world", { instanceId, folderName }),
   listInstanceScreenshots: (instanceId: string) =>
     invoke<ScreenshotInfo[]>("list_instance_screenshots", { instanceId }),
+  listAllScreenshots: () =>
+    invoke<GlobalScreenshotInfo[]>("list_all_screenshots"),
+  copyImageToClipboard: (path: string) =>
+    invoke<void>("copy_image_to_clipboard", { path }),
+  uploadScreenshotToCatbox: (path: string) =>
+    invoke<string>("upload_screenshot_to_catbox", { path }),
+  deleteScreenshotFile: (path: string) =>
+    invoke<void>("delete_screenshot_file", { path }),
+  listSavedSkins: () => invoke<SavedSkin[]>("list_saved_skins"),
+  saveSkinToLibrary: (args: {
+    name: string;
+    model: string;
+    dataUrl?: string | null;
+    usernameLookup?: string | null;
+  }) => invoke<SavedSkin>("save_skin_to_library", args),
+  deleteSavedSkin: (id: string) => invoke<void>("delete_saved_skin", { id }),
+  applySavedSkin: (accountId: string, skinId: string) =>
+    invoke<Account>("apply_saved_skin", { accountId, skinId }),
   readInstanceOptions: (instanceId: string) =>
     invoke<Record<string, string>>("read_instance_options", { instanceId }),
   writeInstanceOptions: (instanceId: string, options: Record<string, string>) =>
@@ -271,11 +353,40 @@ export const api = {
   uploadLogToMclogs: (logText: string) =>
     invoke<McLogsUploadResult>("upload_log_to_mclogs", { logText }),
 
-  // Phase 6: P2P LAN
+  // Phase 6 & D: P2P Tunnel & LAN + Phase E: Server Instances
+  sendServerCommand: (instanceId: string, command: string) =>
+    invoke<void>("send_server_command", { instanceId, command }),
+  readServerProperties: (instanceId: string) =>
+    invoke<Record<string, string>>("read_server_properties", { instanceId }),
+  writeServerProperties: (instanceId: string, properties: Record<string, string>) =>
+    invoke<void>("write_server_properties", { instanceId, properties }),
   discoverLanWorlds: (timeoutMs = 2000) =>
     invoke<LanWorldAnnouncement[]>("discover_lan_worlds", { timeoutMs }),
   broadcastLanWorld: (motd: string, port: number) =>
     invoke<void>("broadcast_lan_world", { motd, port }),
+  startP2pTunnel: (localPort: number, relayHost?: string | null) =>
+    invoke<P2pTunnelInfo>("start_p2p_tunnel", {
+      localPort,
+      relayHost: relayHost ?? null,
+    }),
+  stopP2pTunnel: () => invoke<void>("stop_p2p_tunnel"),
+  getP2pTunnelStatus: () =>
+    invoke<P2pTunnelInfo | null>("get_p2p_tunnel_status"),
+  joinP2pRoom: (roomCode: string, motd?: string | null) =>
+    invoke<JoinedRoomInfo>("join_p2p_room", {
+      roomCode,
+      motd: motd ?? null,
+    }),
+  leaveP2pRoom: () => invoke<void>("leave_p2p_room"),
+  getJoinedP2pRoom: () =>
+    invoke<JoinedRoomInfo | null>("get_joined_p2p_room"),
+  exportInstanceShareCode: (instanceId: string) =>
+    invoke<string>("export_instance_share_code", { instanceId }),
+  importInstanceShareCode: (code: string, nameOverride?: string | null) =>
+    invoke<Instance>("import_instance_share_code", {
+      code,
+      nameOverride: nameOverride ?? null,
+    }),
 };
 
 export const events = {

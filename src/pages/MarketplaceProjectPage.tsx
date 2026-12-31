@@ -6,7 +6,9 @@ import {
   Boxes,
   Bug,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronRight,
   Code2,
   Copy,
   Download,
@@ -85,6 +87,9 @@ function formatEnvLabel(client: string | null, server: string | null): {
 
 export function MarketplaceProjectPage() {
   const selected = useAppStore((s) => s.selectedProject);
+  const projectHistory = useAppStore((s) => s.projectHistory);
+  const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
+  const goBackMarketplaceProject = useAppStore((s) => s.goBackMarketplaceProject);
   const setPage = useAppStore((s) => s.setPage);
   const openInstance = useAppStore((s) => s.openInstance);
   const pushToast = useAppStore((s) => s.pushToast);
@@ -187,6 +192,76 @@ export function MarketplaceProjectPage() {
     });
   }, [details, isModpack, installedResourcesQuery.data]);
   const installedMatch = installedMatches[0];
+
+  // Collect unique dependencies from the most relevant version (matching target instance MC/loader if any, else latest).
+  const activeVersionDeps = useMemo(() => {
+    const versions = versionsQuery.data ?? [];
+    if (versions.length === 0) return [];
+    const matched = targetInstance
+      ? versions.find(
+          (v) =>
+            v.gameVersions.includes(targetInstance.mcVersion) &&
+            (targetInstance.loaderType === "vanilla" ||
+              v.loaders.includes(targetInstance.loaderType))
+        )
+      : undefined;
+    const picked = matched ?? versions[0];
+    const map = new Map<string, { projectId: string; dependencyType: string }>();
+    for (const d of picked.dependencies ?? []) {
+      if (!d.projectId || d.projectId === selected?.projectId) continue;
+      if (!map.has(d.projectId)) {
+        map.set(d.projectId, {
+          projectId: d.projectId,
+          dependencyType: d.dependencyType,
+        });
+      }
+    }
+    const order: Record<string, number> = {
+      required: 0,
+      optional: 1,
+      incompatible: 2,
+      embedded: 3,
+    };
+    return Array.from(map.values()).sort(
+      (a, b) => (order[a.dependencyType] ?? 9) - (order[b.dependencyType] ?? 9)
+    );
+  }, [versionsQuery.data, targetInstance, selected?.projectId]);
+
+  const depProjectIds = useMemo(
+    () => activeVersionDeps.map((d) => d.projectId),
+    [activeVersionDeps]
+  );
+
+  const depProjectsQuery = useQuery({
+    queryKey: ["mp-dep-projects", depProjectIds.join(",")],
+    queryFn: () => api.marketplaceGetProjectsBatch(depProjectIds),
+    enabled: depProjectIds.length > 0 && selected?.source === "modrinth",
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const resolvedDeps = useMemo(() => {
+    const byId = new Map(
+      (depProjectsQuery.data ?? []).map((p) => [p.projectId, p])
+    );
+    const installedList = installedResourcesQuery.data ?? [];
+    return activeVersionDeps
+      .map((d) => {
+        const meta = byId.get(d.projectId);
+        if (!meta) return null;
+        const isInstalled =
+          !isModpack &&
+          findAllInstalledResources(installedList, {
+            slug: meta.slug,
+            title: meta.title,
+          }).length > 0;
+        return {
+          ...meta,
+          dependencyType: d.dependencyType,
+          isInstalled,
+        };
+      })
+      .filter((x): x is NonNullable<typeof x> => x !== null);
+  }, [activeVersionDeps, depProjectsQuery.data, installedResourcesQuery.data, isModpack]);
 
   // Which row in the Modrinth version list is actually installed in the target instance.
   const installedVersionIds = useMemo(() => {
@@ -374,22 +449,15 @@ export function MarketplaceProjectPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <button
           type="button"
-          onClick={() => {
-            if (selected.returnToInstanceId) {
-              openInstance(
-                selected.returnToInstanceId,
-                selected.returnToTab ?? "mods"
-              );
-            } else {
-              setPage("marketplace");
-            }
-          }}
+          onClick={() => goBackMarketplaceProject()}
           className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.04] text-xs font-semibold text-zinc-300 hover:text-white hover:bg-white/[0.08] transition cursor-pointer"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
-          {selected.returnToInstanceId
-            ? "Назад к инстансу"
-            : "Назад в магазин сборок"}
+          {projectHistory.length > 0
+            ? "Назад к предыдущему моду"
+            : selected.returnToInstanceId
+              ? "Назад к инстансу"
+              : "Назад в магазин сборок"}
         </button>
 
         {!isModpack && (instancesQuery.data?.length ?? 0) > 0 && (
@@ -836,6 +904,96 @@ export function MarketplaceProjectPage() {
                   </div>
                 )}
               </div>
+
+              {/* 1.5 Dependencies card (with icons, status, and click-to-open navigation) */}
+              {resolvedDeps.length > 0 && (
+                <div className="obsidian-panel rounded-3xl p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-sm font-bold text-white">
+                      <Boxes
+                        className="w-4 h-4"
+                        style={{ color: "var(--accent-400)" }}
+                      />
+                      Зависимости
+                    </div>
+                    <span className="text-[11px] font-mono text-zinc-500">
+                      {resolvedDeps.length}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {resolvedDeps.map((dep) => {
+                      const badge =
+                        dep.dependencyType === "required"
+                          ? {
+                              label: "Обязательно",
+                              cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
+                            }
+                          : dep.dependencyType === "incompatible"
+                            ? {
+                                label: "Несовместимо",
+                                cls: "border-red-500/30 bg-red-500/10 text-red-300",
+                              }
+                            : {
+                                label: "Опционально",
+                                cls: "border-white/10 bg-white/[0.05] text-zinc-300",
+                              };
+                      const initials = dep.title
+                        .split(/\s+/)
+                        .filter(Boolean)
+                        .slice(0, 2)
+                        .map((w) => w[0]?.toUpperCase() ?? "")
+                        .join("");
+                      return (
+                        <button
+                          key={dep.projectId}
+                          type="button"
+                          onClick={() =>
+                            openMarketplaceProject({
+                              source: "modrinth",
+                              projectId: dep.projectId,
+                              projectType: dep.projectType || "mod",
+                              returnToInstanceId: selected.returnToInstanceId,
+                              returnToTab: selected.returnToTab,
+                            })
+                          }
+                          className="w-full flex items-center gap-2.5 p-2 rounded-2xl border border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.07] hover:border-white/15 transition text-left cursor-pointer group"
+                        >
+                          {dep.iconUrl ? (
+                            <img
+                              src={dep.iconUrl}
+                              alt={dep.title}
+                              className="w-9 h-9 rounded-xl object-cover border border-white/10 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-9 h-9 rounded-xl bg-white/[0.07] border border-white/10 flex items-center justify-center text-xs font-bold text-zinc-200 shrink-0">
+                              {initials || "?"}
+                            </div>
+                          )}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-semibold text-zinc-100 group-hover:text-white truncate">
+                              {dep.title}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                              {dep.isInstalled && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md border border-white/10 bg-white/[0.06] text-[10px] text-zinc-300">
+                                  <Check className="w-2.5 h-2.5 text-emerald-400" />
+                                  Установлено
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <ChevronRight className="w-3.5 h-3.5 text-zinc-500 group-hover:text-zinc-200 shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* 2. Links card */}
               <div className="obsidian-panel rounded-3xl p-5 space-y-3">

@@ -176,6 +176,24 @@ impl Database {
                 )?;
             }
 
+            if current_version < 4 {
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS saved_skins (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        file_path TEXT NOT NULL,
+                        model TEXT NOT NULL DEFAULT 'classic',
+                        created_at INTEGER NOT NULL
+                    );
+                    ",
+                )?;
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (4, ?1)",
+                    params![Utc::now().timestamp()],
+                )?;
+            }
+
             Ok(())
         })
     }
@@ -233,7 +251,7 @@ mod tests {
 
         let defaults = db.load_app_settings(dir.path()).unwrap();
         assert_eq!(defaults.max_concurrent_downloads, 12);
-    assert_eq!(defaults.locale, "en");
+        assert_eq!(defaults.locale, "auto");
 
         let mut updated = defaults.clone();
         updated.default_max_memory_mb = 6144;

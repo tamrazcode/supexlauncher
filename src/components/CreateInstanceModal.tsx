@@ -248,10 +248,10 @@ export function CreateInstanceModal() {
             </div>
           </div>
 
-          {/* Modloader selector */}
+          {/* Modloader / Server Core selector */}
           <div className="space-y-2">
             <label className="block text-xs font-medium text-zinc-400">
-              Модлоадер
+              Модлоадер (клиент) или ядро (сервер)
             </label>
             <div className="flex flex-wrap gap-1.5">
               {[
@@ -261,6 +261,9 @@ export function CreateInstanceModal() {
                 { id: "forge", label: "Forge" },
                 { id: "neoforge", label: "NeoForge" },
                 { id: "liteloader", label: "LiteLoader" },
+                { id: "paper", label: "Paper (Сервер)" },
+                { id: "purpur", label: "Purpur (Сервер)" },
+                { id: "vanilla-server", label: "Vanilla (Сервер)" },
               ].map((l) => (
                 <button
                   key={l.id}
@@ -280,7 +283,10 @@ export function CreateInstanceModal() {
               ))}
             </div>
 
-            {loaderType !== "vanilla" && (
+            {loaderType !== "vanilla" &&
+              loaderType !== "paper" &&
+              loaderType !== "purpur" &&
+              loaderType !== "vanilla-server" && (
               <div>
                 {loaderVersionsQuery.isLoading ? (
                   <div className="text-xs text-zinc-500 flex items-center gap-1.5 py-1">

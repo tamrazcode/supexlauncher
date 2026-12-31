@@ -126,7 +126,7 @@ impl AppSettings {
             default_java_path: None,
             default_jvm_args: Vec::new(),
             theme: "dark".to_string(),
-        locale: "en".to_string(),
+            locale: "auto".to_string(),
             on_launch_behavior: "keep".to_string(),
             accent_color: default_accent(),
             background_type: default_bg_type(),

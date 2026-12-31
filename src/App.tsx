@@ -9,6 +9,7 @@ import { InstanceDetailPage } from "./pages/InstanceDetailPage";
 import { MarketplacePage } from "./pages/MarketplacePage";
 import { MarketplaceProjectPage } from "./pages/MarketplaceProjectPage";
 import { LanMultiplayerPage } from "./pages/LanMultiplayerPage";
+import { ScreenshotsPage } from "./pages/ScreenshotsPage";
 import { AccountsPage } from "./pages/AccountsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { CreateInstanceModal } from "./components/CreateInstanceModal";
@@ -44,7 +45,14 @@ export function App() {
   useEffect(() => {
     api
       .getAppSettings()
-      .then((s) => setLocale(normalizeLocale(s.locale)))
+      .then(async (s) => {
+        if (!s.locale || s.locale === "auto") {
+          const sys = await api.getSystemLocale().catch(() => "en");
+          setLocale(normalizeLocale(sys));
+        } else {
+          setLocale(normalizeLocale(s.locale));
+        }
+      })
       .catch(() => {});
 
     let cancelled = false;
@@ -169,6 +177,7 @@ export function App() {
       {page === "marketplace" && <MarketplacePage />}
       {page === "marketplace-project" && <MarketplaceProjectPage />}
       {page === "lan" && <LanMultiplayerPage />}
+      {page === "screenshots" && <ScreenshotsPage />}
       {page === "accounts" && <AccountsPage />}
       {page === "settings" && <SettingsPage />}
       <CreateInstanceModal />

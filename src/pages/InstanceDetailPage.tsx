@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowLeft,
   Boxes,
+  Bug,
   Clock,
   Copy,
   Download,
@@ -11,6 +12,7 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  History,
   Image as ImageIcon,
   Loader2,
   Palette,
@@ -39,6 +41,9 @@ import { ResourceIcon } from "../components/ResourceIcon";
 import { ScreenshotLightbox } from "../components/ScreenshotLightbox";
 import { InstanceContentStore } from "../components/InstanceContentStore";
 import { Pagination, usePagination } from "../components/Pagination";
+import { ProcessMonitorBar } from "../components/ProcessMonitorBar";
+import { ModSnapshotsModal } from "../components/ModSnapshotsModal";
+import { ModBisectModal } from "../components/ModBisectModal";
 import type {
   CrashAnalysis,
   InstanceLogEvent,
@@ -128,6 +133,27 @@ export function InstanceDetailPage() {
   // Diagnostics state
   const [crashAnalysis, setCrashAnalysis] = useState<CrashAnalysis | null>(null);
   const [uploadingLogs, setUploadingLogs] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [bisectOpen, setBisectOpen] = useState(false);
+  const [updatingPack, setUpdatingPack] = useState(false);
+  const [serverCmd, setServerCmd] = useState("");
+  const [serverProps, setServerProps] = useState<Record<string, string> | null>(
+    null
+  );
+
+  const isServer = Boolean(
+    inst &&
+      ["paper", "purpur", "vanilla-server"].includes(
+        inst.loaderType.toLowerCase()
+      )
+  );
+
+  const modpackUpdateQuery = useQuery({
+    queryKey: ["modpack-update", selectedId],
+    queryFn: () => (selectedId ? api.checkModpackUpdate(selectedId) : null),
+    enabled: Boolean(selectedId),
+    staleTime: 10 * 60 * 1000,
+  });
   const [checkingModUpdates, setCheckingModUpdates] = useState(false);
   const [updatingMods, setUpdatingMods] = useState(false);
   const [updatingSingleModSha, setUpdatingSingleModSha] = useState<string | null>(null);
@@ -164,7 +190,9 @@ export function InstanceDetailPage() {
 
   const activeResourceKind: ResourceKind | null =
     detailTab === "mods"
-      ? "mod"
+      ? isServer
+        ? "plugin"
+        : "mod"
       : detailTab === "resourcepacks"
         ? "resourcepack"
         : detailTab === "shaderpacks"
@@ -172,6 +200,15 @@ export function InstanceDetailPage() {
           : detailTab === "datapacks"
             ? "datapack"
             : null;
+
+  useEffect(() => {
+    if (isServer && selectedId && detailTab === "configs") {
+      api
+        .readServerProperties(selectedId)
+        .then(setServerProps)
+        .catch(() => {});
+    }
+  }, [isServer, selectedId, detailTab]);
 
   const resourcesQuery = useQuery({
     queryKey: [
@@ -527,7 +564,7 @@ export function InstanceDetailPage() {
 
   const tabs: { id: DetailTabId; label: string }[] = [
     { id: "overview", label: t.detail.overview },
-    { id: "mods", label: "Моды" },
+    { id: "mods", label: isServer ? "Плагины" : "Моды" },
     { id: "resourcepacks", label: "Ресурспаки" },
     { id: "shaderpacks", label: "Шейдеры" },
     { id: "datapacks", label: "Датапаки" },
@@ -614,6 +651,60 @@ export function InstanceDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Modpack in-place update banner (1.5) */}
+      {modpackUpdateQuery.data && (
+        <div className="obsidian-panel rounded-2xl px-4 py-3 border border-emerald-500/30 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs">
+            <span className="font-bold text-emerald-300">
+              Доступна новая версия сборки: {modpackUpdateQuery.data.latestVersionNumber}
+            </span>
+            <span className="text-zinc-300 ml-2">
+              (текущая: {modpackUpdateQuery.data.currentVersionNumber}) — миры, скриншоты и настройки сохранятся
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={updatingPack}
+            onClick={async () => {
+              if (!modpackUpdateQuery.data) return;
+              setUpdatingPack(true);
+              try {
+                await api.applyModpackUpdate(
+                  inst.id,
+                  modpackUpdateQuery.data.latestVersionId
+                );
+                await queryClient.invalidateQueries({ queryKey: ["instances"] });
+                await queryClient.invalidateQueries({
+                  queryKey: ["instance", inst.id],
+                });
+                await queryClient.invalidateQueries({
+                  queryKey: ["instance-resources", inst.id],
+                });
+                await queryClient.invalidateQueries({
+                  queryKey: ["modpack-update", inst.id],
+                });
+                showToast(
+                  "success",
+                  `Сборка обновлена до ${modpackUpdateQuery.data.latestVersionNumber}`
+                );
+              } catch (err) {
+                showToast("error", formatError(err));
+              } finally {
+                setUpdatingPack(false);
+              }
+            }}
+            className="btn-luminous px-4 py-1.5 text-xs shrink-0"
+          >
+            {updatingPack ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
+            Обновить сборку
+          </button>
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex items-center gap-1 border-b border-white/[0.08] overflow-x-auto">
@@ -1156,6 +1247,50 @@ export function InstanceDetailPage() {
                       </button>
                     );
                   })()}
+                {detailTab === "mods" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const code = await api.exportInstanceShareCode(inst.id);
+                          await navigator.clipboard.writeText(code).catch(() => {});
+                          showToast(
+                            "success",
+                            "Код сборки SUPEX1 скопирован в буфер обмена"
+                          );
+                        } catch (err) {
+                          showToast("error", formatError(err));
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 text-xs font-semibold cursor-pointer"
+                      title="Скопировать код сборки для друга"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Код сборки
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSnapshotsOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 text-xs font-semibold cursor-pointer"
+                      title="Снапшоты и откат модов"
+                    >
+                      <History className="w-3.5 h-3.5" />
+                      Снапшоты
+                    </button>
+                    {(resourcesQuery.data ?? []).filter((m) => m.enabled).length >= 2 && (
+                      <button
+                        type="button"
+                        onClick={() => setBisectOpen(true)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-xs font-semibold cursor-pointer"
+                        title="Пошаговый поиск сломанного мода (Mod Bisect)"
+                      >
+                        <Bug className="w-3.5 h-3.5" />
+                        Mod Bisect
+                      </button>
+                    )}
+                  </>
+                )}
                 <button
                   onClick={() => setStoreTabOpen(detailTab)}
                   className="btn-luminous px-4 py-1.5 text-xs"
@@ -1167,7 +1302,9 @@ export function InstanceDetailPage() {
                       ? "Установить шейдеры"
                       : detailTab === "datapacks"
                         ? "Установить датапаки"
-                        : "Установить моды"}
+                        : isServer
+                          ? "Установить плагины"
+                          : "Установить моды"}
                 </button>
               </div>
             </div>
@@ -1457,7 +1594,63 @@ export function InstanceDetailPage() {
 
       {/* Configs editor */}
       {detailTab === "configs" && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="space-y-4">
+          {isServer && serverProps && (
+            <div className="obsidian-panel rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-bold text-white">
+                    Настройки сервера (server.properties)
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    Основные параметры Minecraft-сервера
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await api.writeServerProperties(inst.id, serverProps);
+                      showToast("success", "server.properties сохранён");
+                    } catch (err) {
+                      showToast("error", formatError(err));
+                    }
+                  }}
+                  className="btn-luminous px-4 py-2 text-xs"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  Сохранить server.properties
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {[
+                  { key: "server-port", label: "Порт (server-port)" },
+                  { key: "max-players", label: "Макс. игроков" },
+                  { key: "motd", label: "Описание (MOTD)" },
+                  { key: "difficulty", label: "Сложность (easy/normal/hard)" },
+                  { key: "online-mode", label: "Лицензия (true/false)" },
+                  { key: "pvp", label: "PvP (true/false)" },
+                ].map((field) => (
+                  <div key={field.key}>
+                    <label className="block text-[11px] text-zinc-400 mb-1">
+                      {field.label}
+                    </label>
+                    <input
+                      value={serverProps[field.key] ?? ""}
+                      onChange={(e) =>
+                        setServerProps({
+                          ...serverProps,
+                          [field.key]: e.target.value,
+                        })
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-white/10 bg-black/50 text-xs font-mono text-white outline-none focus:border-white/25"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="space-y-2">
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-1 max-h-[460px] overflow-y-auto">
               <div className="text-xs font-semibold text-zinc-400 px-2 pb-1">
@@ -1524,12 +1717,38 @@ export function InstanceDetailPage() {
               className="w-full flex-1 rounded-xl bg-zinc-950 border border-zinc-800 p-3 font-mono text-xs text-zinc-200 focus:outline-none focus:border-emerald-500"
             />
           </div>
+          </div>
         </div>
       )}
 
-      {/* Console + Diagnostics */}
+      {/* Console + Diagnostics + Live Resource Monitor */}
       {detailTab === "console" && (
         <div className="space-y-3">
+          <ProcessMonitorBar
+            instanceId={inst.id}
+            running={busy}
+            maxMemoryMb={inst.maxMemoryMb}
+          />
+
+          {/* Smart opt-in suggestion for Mod Bisect after crash (never runs automatically) */}
+          {status === "crashed" &&
+            (overviewModsQuery.data ?? []).filter((m) => m.enabled).length >= 2 && (
+              <div className="rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-xs text-amber-100">
+                  <strong className="text-amber-300">Сборка крашнулась.</strong>{" "}
+                  Хотите запустить пошаговый поиск сломанного мода (Mod Bisect)? Лаунчер ничего не отключит без вашего подтверждения.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBisectOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-400 text-zinc-950 hover:bg-amber-300 text-xs font-bold transition cursor-pointer shrink-0"
+                >
+                  <Bug className="w-3.5 h-3.5" />
+                  Найти виновный мод
+                </button>
+              </div>
+            )}
+
           <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={handleAnalyzeCrash}
@@ -1563,6 +1782,57 @@ export function InstanceDetailPage() {
           )}
 
           <LogConsole instanceId={inst.id} />
+
+          {/* Interactive server console command input (4.5) */}
+          {isServer && (
+            <div className="space-y-3">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const cmd = serverCmd.trim();
+                  if (!cmd) return;
+                  try {
+                    await api.sendServerCommand(inst.id, cmd);
+                    setServerCmd("");
+                  } catch (err) {
+                    showToast("error", formatError(err));
+                  }
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  value={serverCmd}
+                  onChange={(e) => setServerCmd(e.target.value)}
+                  disabled={!busy}
+                  placeholder={
+                    busy
+                      ? "Введите команду сервера (например: op Nick, say Привет, stop)..."
+                      : "Запустите сервер, чтобы отправлять команды"
+                  }
+                  className="flex-1 px-4 py-2.5 rounded-2xl border border-white/10 bg-black/60 text-xs font-mono text-white placeholder:text-zinc-500 outline-none focus:border-white/25 disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={!busy || !serverCmd.trim()}
+                  className="btn-luminous px-4 py-2.5 text-xs disabled:opacity-40"
+                >
+                  Отправить
+                </button>
+                <button
+                  type="button"
+                  disabled={!busy}
+                  onClick={() =>
+                    api
+                      .sendServerCommand(inst.id, "stop")
+                      .catch((err) => showToast("error", formatError(err)))
+                  }
+                  className="px-3.5 py-2.5 rounded-2xl border border-amber-500/35 bg-amber-500/10 hover:bg-amber-500/20 text-xs font-semibold text-amber-200 cursor-pointer disabled:opacity-40"
+                >
+                  stop
+                </button>
+              </form>
+            </div>
+          )}
         </div>
       )}
 
@@ -1877,6 +2147,19 @@ export function InstanceDetailPage() {
           </div>
         </div>
       )}
+
+      <ModSnapshotsModal
+        open={snapshotsOpen}
+        instanceId={inst.id}
+        onClose={() => setSnapshotsOpen(false)}
+      />
+
+      <ModBisectModal
+        open={bisectOpen}
+        instanceId={inst.id}
+        mods={overviewModsQuery.data ?? []}
+        onClose={() => setBisectOpen(false)}
+      />
 
       <ConfirmModal
         open={confirmDeleteOpen}

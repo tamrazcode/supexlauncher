@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::auth::microsoft::{self, DeviceCodeInfo, McProfile};
 use crate::auth::yggdrasil::{self, YggdrasilLoginResult, YggdrasilProfile};
-use crate::auth::{self, Account, AuthStatus, CreateOfflineAccountRequest};
+use crate::auth::{self, Account, AuthStatus, CreateOfflineAccountRequest, SavedSkin};
 use crate::config::{
     atomic_write, collect_storage_breakdown, collect_system_info, AppSettings, StorageBreakdown,
     SystemInfo,
@@ -16,22 +16,28 @@ use crate::config::{
 use crate::diagnostics::{self, CrashAnalysis, McLogsUploadResult};
 use crate::downloader::{ProgressCallback, TaskProgressEvent};
 use crate::error::{AppError, AppResult};
+use crate::import::{self, DetectedExternalInstance};
 use crate::instances::{self, CreateInstanceRequest, Instance, UpdateInstanceRequest};
 use crate::java::{self, JavaRuntime};
-use crate::launcher;
+use crate::launcher::{self, ProcessStats};
 use crate::marketplace::{
-    self, MarketplaceProjectDetails, MarketplaceSearchResponse, MarketplaceVersion, ModUpdateItem,
-    ModUpdateReport, ModrinthHashProject,
+    self, MarketplaceProjectDetails, MarketplaceSearchResponse, MarketplaceVersion,
+    ModUpdateItem, ModUpdateReport, ModpackUpdateInfo, ModrinthHashProject,
 };
-use crate::p2p::{self, LanWorldAnnouncement};
-use crate::storage::{self, GcReport, InstalledResource, ResourceKind};
+use crate::p2p::{self, JoinedRoomInfo, LanWorldAnnouncement, P2pTunnelInfo};
+use crate::storage::{self, GcReport, InstalledResource, ModSnapshot, ResourceKind};
 use crate::updater::{self, UpdateInfo};
 use crate::versions::modloaders::{self, LoaderVersionInfo};
 use crate::versions::{self, VersionManifestV2};
-use crate::worlds::{self, ScreenshotInfo, ServerPingResult, WorldInfo};
+use crate::worlds::{self, GlobalScreenshotInfo, ScreenshotInfo, ServerPingResult, WorldInfo};
 use crate::AppState;
 
 // ─── System & Settings ────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn get_system_locale() -> String {
+    crate::i18n::detect_system_locale().to_string()
+}
 
 #[tauri::command]
 pub fn get_app_settings(state: State<'_, AppState>) -> AppResult<AppSettings> {
@@ -273,6 +279,69 @@ pub fn create_offline_account(
 #[tauri::command]
 pub fn set_active_account(state: State<'_, AppState>, id: String) -> AppResult<Account> {
     auth::set_active_account(&state.db, &id)
+}
+
+#[tauri::command]
+pub fn list_saved_skins(state: State<'_, AppState>) -> AppResult<Vec<SavedSkin>> {
+    auth::list_saved_skins(&state.db)
+}
+
+#[tauri::command]
+pub async fn save_skin_to_library(
+    state: State<'_, AppState>,
+    name: String,
+    model: String,
+    data_url: Option<String>,
+    username_lookup: Option<String>,
+) -> AppResult<SavedSkin> {
+    auth::save_skin_to_library(
+        &state.db,
+        &state.paths,
+        state.downloader.client(),
+        name,
+        model,
+        data_url,
+        username_lookup,
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn delete_saved_skin(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    auth::delete_saved_skin(&state.db, &id)
+}
+
+#[tauri::command]
+pub async fn apply_saved_skin(
+    state: State<'_, AppState>,
+    account_id: String,
+    skin_id: String,
+) -> AppResult<Account> {
+    auth::apply_saved_skin(&state.db, state.downloader.client(), &account_id, &skin_id).await
+}
+
+#[tauri::command]
+pub fn list_all_screenshots(state: State<'_, AppState>) -> AppResult<Vec<GlobalScreenshotInfo>> {
+    let insts = instances::list_instances(&state.db, &state.paths)?;
+    worlds::list_all_screenshots(&insts)
+}
+
+#[tauri::command]
+pub fn copy_image_to_clipboard(path: String) -> AppResult<()> {
+    worlds::copy_image_to_clipboard(&path)
+}
+
+#[tauri::command]
+pub async fn upload_screenshot_to_catbox(
+    state: State<'_, AppState>,
+    path: String,
+) -> AppResult<String> {
+    worlds::upload_screenshot_to_catbox(state.downloader.client(), &path).await
+}
+
+#[tauri::command]
+pub fn delete_screenshot_file(state: State<'_, AppState>, path: String) -> AppResult<()> {
+    worlds::delete_screenshot(&state.paths, &path)
 }
 
 #[tauri::command]
@@ -568,8 +637,113 @@ pub fn clone_instance(
     new_name: String,
     copy_worlds: bool,
     copy_configs: bool,
+    copy_mods: Option<bool>,
+    copy_resourcepacks: Option<bool>,
+    copy_shaderpacks: Option<bool>,
+    copy_screenshots: Option<bool>,
 ) -> AppResult<Instance> {
-    instances::clone_instance(&state.db, &state.paths, &id, new_name, copy_worlds, copy_configs)
+    instances::clone_instance(
+        &state.db,
+        &state.paths,
+        &id,
+        new_name,
+        copy_worlds,
+        copy_configs,
+        copy_mods.unwrap_or(true),
+        copy_resourcepacks.unwrap_or(true),
+        copy_shaderpacks.unwrap_or(true),
+        copy_screenshots.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+pub fn scan_external_launchers() -> Vec<DetectedExternalInstance> {
+    import::scan_external_launchers()
+}
+
+#[tauri::command]
+pub fn import_external_instance(
+    state: State<'_, AppState>,
+    source_path: String,
+    name: String,
+    mc_version: String,
+    loader_type: String,
+    loader_version: Option<String>,
+) -> AppResult<Instance> {
+    import::import_external_instance(
+        &state.db,
+        &state.paths,
+        &source_path,
+        name,
+        mc_version,
+        loader_type,
+        loader_version,
+    )
+}
+
+#[tauri::command]
+pub fn import_curseforge_zip(
+    state: State<'_, AppState>,
+    zip_path: String,
+    name_override: Option<String>,
+) -> AppResult<Instance> {
+    import::import_curseforge_zip(
+        &state.db,
+        &state.paths,
+        Path::new(&zip_path),
+        name_override,
+    )
+}
+
+#[tauri::command]
+pub fn create_mod_snapshot(
+    state: State<'_, AppState>,
+    instance_id: String,
+    label: String,
+) -> AppResult<ModSnapshot> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    storage::create_mod_snapshot(&state.paths, Path::new(&inst.dir_path), &label)
+}
+
+#[tauri::command]
+pub fn list_mod_snapshots(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<Vec<ModSnapshot>> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    storage::list_mod_snapshots(Path::new(&inst.dir_path))
+}
+
+#[tauri::command]
+pub fn restore_mod_snapshot(
+    state: State<'_, AppState>,
+    instance_id: String,
+    snapshot_id: String,
+) -> AppResult<usize> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    storage::restore_mod_snapshot(&state.paths, Path::new(&inst.dir_path), &snapshot_id)
+}
+
+#[tauri::command]
+pub fn set_mods_enabled_batch(
+    state: State<'_, AppState>,
+    instance_id: String,
+    enabled_files: Vec<String>,
+) -> AppResult<()> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    storage::set_mods_enabled_batch(Path::new(&inst.dir_path), &enabled_files)
+}
+
+#[tauri::command]
+pub fn get_instance_process_stats(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Option<ProcessStats> {
+    state.processes.get_stats(&instance_id)
 }
 
 // ─── Launch & Tasks ───────────────────────────────────────────────────────────
@@ -580,6 +754,7 @@ pub async fn launch_instance(
     state: State<'_, AppState>,
     instance_id: String,
     account_id: Option<String>,
+    quick_play_server: Option<String>,
 ) -> AppResult<()> {
     let db = state.db.clone();
     let paths = state.paths.clone();
@@ -596,6 +771,7 @@ pub async fn launch_instance(
         processes,
         instance_id,
         account_id,
+        quick_play_server,
     )
     .await
     {
@@ -801,6 +977,14 @@ pub async fn lookup_modrinth_by_hashes(
 }
 
 #[tauri::command]
+pub async fn marketplace_get_projects_batch(
+    state: State<'_, AppState>,
+    project_ids: Vec<String>,
+) -> AppResult<Vec<ModrinthHashProject>> {
+    marketplace::get_modrinth_projects_batch(state.downloader.client(), &project_ids).await
+}
+
+#[tauri::command]
 pub async fn marketplace_get_versions(
     state: State<'_, AppState>,
     project_id: String,
@@ -845,7 +1029,7 @@ pub async fn marketplace_install_modpack(
     let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
         let _ = app.emit("task://progress", evt);
     });
-    marketplace::install_modpack_from_marketplace(
+    let inst = marketplace::install_modpack_from_marketplace(
         &state.downloader,
         &state.db,
         &state.paths,
@@ -854,6 +1038,63 @@ pub async fn marketplace_install_modpack(
         version_id.as_deref(),
         name_override,
         icon_url,
+        Some(cb),
+    )
+    .await?;
+
+    if source == "modrinth" {
+        if let Ok(versions) =
+            marketplace::get_modrinth_versions(state.downloader.client(), &project_id, None, None)
+                .await
+        {
+            let matched = version_id
+                .as_deref()
+                .and_then(|vid| versions.iter().find(|v| v.id == vid))
+                .or_else(|| versions.first());
+            if let Some(v) = matched {
+                let _ = marketplace::save_installed_modpack_meta(
+                    Path::new(&inst.dir_path),
+                    &marketplace::InstalledModpackMeta {
+                        source: "modrinth".into(),
+                        project_id: project_id.clone(),
+                        version_id: v.id.clone(),
+                        version_number: v.version_number.clone(),
+                        title: inst.name.clone(),
+                    },
+                );
+            }
+        }
+    }
+
+    Ok(inst)
+}
+
+#[tauri::command]
+pub async fn check_modpack_update(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<Option<ModpackUpdateInfo>> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    marketplace::check_modpack_update(state.downloader.client(), Path::new(&inst.dir_path)).await
+}
+
+#[tauri::command]
+pub async fn apply_modpack_update(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    version_id: String,
+) -> AppResult<Instance> {
+    let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
+        let _ = app.emit("task://progress", evt);
+    });
+    marketplace::apply_modpack_update(
+        &state.downloader,
+        &state.db,
+        &state.paths,
+        &instance_id,
+        &version_id,
         Some(cb),
     )
     .await
@@ -1079,6 +1320,103 @@ pub async fn discover_lan_worlds(timeout_ms: Option<u64>) -> AppResult<Vec<LanWo
 }
 
 #[tauri::command]
+pub fn send_server_command(instance_id: String, command: String) -> AppResult<()> {
+    crate::servers::send_server_command(&instance_id, &command)
+}
+
+#[tauri::command]
+pub fn read_server_properties(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<BTreeMap<String, String>> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    crate::servers::read_server_properties(Path::new(&inst.dir_path))
+}
+
+#[tauri::command]
+pub fn write_server_properties(
+    state: State<'_, AppState>,
+    instance_id: String,
+    properties: BTreeMap<String, String>,
+) -> AppResult<()> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    crate::servers::write_server_properties(Path::new(&inst.dir_path), properties)
+}
+
+#[tauri::command]
 pub async fn broadcast_lan_world(motd: String, port: u16) -> AppResult<()> {
     p2p::broadcast_lan_world(&motd, port).await
+}
+
+#[tauri::command]
+pub async fn start_p2p_tunnel(
+    local_port: u16,
+    relay_host: Option<String>,
+) -> AppResult<P2pTunnelInfo> {
+    p2p::start_p2p_tunnel(local_port, relay_host).await
+}
+
+#[tauri::command]
+pub fn stop_p2p_tunnel() {
+    p2p::stop_p2p_tunnel();
+}
+
+#[tauri::command]
+pub fn get_p2p_tunnel_status() -> Option<P2pTunnelInfo> {
+    p2p::get_p2p_tunnel_status()
+}
+
+#[tauri::command]
+pub async fn join_p2p_room(
+    room_code: String,
+    motd: Option<String>,
+) -> AppResult<JoinedRoomInfo> {
+    p2p::join_p2p_room(&room_code, motd).await
+}
+
+#[tauri::command]
+pub fn leave_p2p_room() {
+    p2p::leave_p2p_room();
+}
+
+#[tauri::command]
+pub fn get_joined_p2p_room() -> Option<JoinedRoomInfo> {
+    p2p::get_joined_p2p_room()
+}
+
+#[tauri::command]
+pub async fn export_instance_share_code(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> AppResult<String> {
+    marketplace::export_instance_share_code(
+        &state.db,
+        &state.paths,
+        state.downloader.client(),
+        &instance_id,
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn import_instance_share_code(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    code: String,
+    name_override: Option<String>,
+) -> AppResult<Instance> {
+    let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
+        let _ = app.emit("task://progress", evt);
+    });
+    marketplace::import_instance_share_code(
+        &state.downloader,
+        &state.db,
+        &state.paths,
+        &code,
+        name_override,
+        Some(cb),
+    )
+    .await
 }

@@ -7,7 +7,7 @@ import {
   Check,
   ChevronDown,
   Copy,
-  FolderPlus,
+  Globe,
   Home,
   LogOut,
   Minus,
@@ -18,13 +18,13 @@ import {
   Store,
   Trash2,
   UserCog,
-  Wifi,
   X,
 } from "lucide-react";
 import { useAppStore } from "../stores/appStore";
 import { api, formatError } from "../lib/tauri";
 import { TaskDrawer } from "../components/TaskDrawer";
 import { UpdateBanner } from "../components/UpdateBanner";
+import { CommandPalette } from "../components/CommandPalette";
 import { ToastContainer } from "../components/ui/ToastContainer";
 import { Tooltip } from "../components/ui/Tooltip";
 import { ContextMenu, type ContextMenuItem } from "../components/ui/ContextMenu";
@@ -177,7 +177,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [groupModal, setGroupModal] = useState<{
     open: boolean;
     editing: InstanceGroup | null;
-  }>({ open: false, editing: null });
+    initialInstanceId?: string | null;
+  }>({ open: false, editing: null, initialInstanceId: null });
   const [groupMenu, setGroupMenu] = useState<{
     x: number;
     y: number;
@@ -265,6 +266,33 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (!s) return;
     applyThemeAndAccent(s.theme, s.accentColor);
   }, [settingsQuery.data]);
+
+  useEffect(() => {
+    const onGroupsUpdated = () => {
+      setGroups(loadGroups());
+      setRailOrder(loadRailOrder());
+    };
+    const onCreateGroupForInst = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ instanceId?: string }>).detail;
+      setGroupModal({
+        open: true,
+        editing: null,
+        initialInstanceId: detail?.instanceId ?? null,
+      });
+    };
+    window.addEventListener("supex:groups-updated", onGroupsUpdated);
+    window.addEventListener(
+      "supex:create-group-for-instance",
+      onCreateGroupForInst
+    );
+    return () => {
+      window.removeEventListener("supex:groups-updated", onGroupsUpdated);
+      window.removeEventListener(
+        "supex:create-group-for-instance",
+        onCreateGroupForInst
+      );
+    };
+  }, []);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -1049,21 +1077,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Plus className="w-5 h-5 icon-plus-hover" />
               </button>
             </Tooltip>
-
-            <Tooltip label="Создать группу инстансов">
-              <button
-                type="button"
-                onClick={() => setGroupModal({ open: true, editing: null })}
-                className="group w-11 h-11 rounded-2xl border border-dashed border-white/12 flex items-center justify-center text-zinc-500 hover:text-white hover:border-white/30 transition cursor-pointer shrink-0"
-              >
-                <FolderPlus className="w-4 h-4 icon-bounce-hover" />
-              </button>
-            </Tooltip>
           </div>
 
-          {/* 4. Bottom: Servers/LAN & Global Settings (pinned, larger icons) */}
+          {/* 4. Bottom: Multiplayer/P2P & Global Settings (pinned, larger icons) */}
           <div className="shrink-0 relative z-20 w-full flex flex-col items-center gap-2 pt-2">
-            <Tooltip label="Серверы и LAN">
+            <Tooltip label="Мультиплеер и P2P">
               <button
                 type="button"
                 onClick={() => setPage("lan")}
@@ -1073,7 +1091,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     : "border-transparent text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
-                <Wifi className="w-[22px] h-[22px] icon-pulse-hover" />
+                <Globe className="w-[22px] h-[22px] icon-pulse-hover" />
               </button>
             </Tooltip>
 
@@ -1107,12 +1125,15 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <ToastContainer />
       <TaskDrawer />
+      <CommandPalette />
       {instanceCtx.modals}
 
       {groupModal.open && (
         <GroupEditorModal
           initial={groupModal.editing}
-          onClose={() => setGroupModal({ open: false, editing: null })}
+          onClose={() =>
+            setGroupModal({ open: false, editing: null, initialInstanceId: null })
+          }
           onSave={({ name, color, icon }) => {
             if (groupModal.editing) {
               persistGroups(
@@ -1124,18 +1145,30 @@ export function AppShell({ children }: { children: ReactNode }) {
               );
             } else {
               const id = `grp-${Date.now().toString(36)}`;
+              const initialInstId = groupModal.initialInstanceId ?? null;
+              const cleaned = initialInstId
+                ? groups.map((g) => ({
+                    ...g,
+                    instanceIds: g.instanceIds.filter((x) => x !== initialInstId),
+                  }))
+                : groups;
               const created: InstanceGroup = {
                 id,
                 name,
                 color,
                 icon,
                 collapsed: false,
-                instanceIds: [],
+                instanceIds: initialInstId ? [initialInstId] : [],
               };
-              persistGroups([...groups, created]);
-              persistRailOrder([...railEntries.map((r) => r.key), `group:${id}`]);
+              persistGroups([...cleaned, created]);
+              persistRailOrder([
+                ...railEntries
+                  .map((r) => r.key)
+                  .filter((k) => !initialInstId || k !== `inst:${initialInstId}`),
+                `group:${id}`,
+              ]);
             }
-            setGroupModal({ open: false, editing: null });
+            setGroupModal({ open: false, editing: null, initialInstanceId: null });
           }}
         />
       )}

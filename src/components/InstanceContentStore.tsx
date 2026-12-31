@@ -33,6 +33,7 @@ interface InstanceContentStoreProps {
 }
 
 function kindToProjectType(kind: ResourceKind): string {
+  if (kind === "plugin") return "plugin";
   if (kind === "resourcepack") return "resourcepack";
   if (kind === "shaderpack") return "shader";
   if (kind === "datapack") return "datapack";
@@ -47,6 +48,7 @@ function kindToTab(kind: ResourceKind): DetailTabId {
 }
 
 function kindLabel(kind: ResourceKind): string {
+  if (kind === "plugin") return "плагинов";
   if (kind === "datapack") return "датапаков";
   if (kind === "resourcepack") return "ресурспаков";
   if (kind === "shaderpack") return "шейдеров";
@@ -125,7 +127,12 @@ export function InstanceContentStore({
         query: submittedQuery,
         projectType,
         mcVersion: instance.mcVersion,
-        loader: kind === "mod" ? instance.loaderType : null,
+        loader:
+          (kind === "mod" || kind === "plugin") &&
+          instance.loaderType !== "vanilla" &&
+          instance.loaderType !== "vanilla-server"
+            ? instance.loaderType
+            : null,
         categories: selectedCategories.length > 0 ? selectedCategories : null,
         sort,
         offset: (page - 1) * PAGE_SIZE,

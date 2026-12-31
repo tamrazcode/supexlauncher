@@ -1,11 +1,83 @@
 // Generated from src/i18n/locales/*.json (tray menu strings).
 // Re-run scripts/i18n/gen-tray.mjs after changing tray labels.
 
+pub fn map_raw_locale(raw: &str) -> &'static str {
+    let low = raw.trim().to_lowercase().replace('_', "-");
+    if low.starts_with("ru") {
+        "ru"
+    } else if low.starts_with("uk") {
+        "uk"
+    } else if low.starts_with("es") {
+        "es"
+    } else if low.starts_with("de") {
+        "de"
+    } else if low.starts_with("fr") {
+        "fr"
+    } else if low.starts_with("it") {
+        "it"
+    } else if low.starts_with("pt") {
+        "pt-BR"
+    } else if low.starts_with("pl") {
+        "pl"
+    } else if low.starts_with("tr") {
+        "tr"
+    } else if low.starts_with("zh") {
+        "zh-CN"
+    } else if low.starts_with("ja") {
+        "ja"
+    } else if low.starts_with("ko") {
+        "ko"
+    } else {
+        "en"
+    }
+}
+
+pub fn detect_system_locale() -> &'static str {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetUserDefaultLocaleName(lp_locale_name: *mut u16, cch_locale_name: i32) -> i32;
+        }
+        let mut buf = [0u16; 85];
+        let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
+        if len > 1 {
+            let s = String::from_utf16_lossy(&buf[..(len as usize - 1)]);
+            return map_raw_locale(&s);
+        }
+    }
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(key) {
+            if !val.trim().is_empty() && val != "C" && val != "POSIX" {
+                return map_raw_locale(&val);
+            }
+        }
+    }
+    "en"
+}
+
+pub fn resolve_locale(locale: &str) -> &'static str {
+    match locale {
+        "auto" | "" => detect_system_locale(),
+        "en" => "en",
+        "ru" => "ru",
+        "es" => "es",
+        "de" => "de",
+        "fr" => "fr",
+        "it" => "it",
+        "pt-BR" => "pt-BR",
+        "pl" => "pl",
+        "uk" => "uk",
+        "tr" => "tr",
+        "zh-CN" => "zh-CN",
+        "ja" => "ja",
+        "ko" => "ko",
+        other => map_raw_locale(other),
+    }
+}
+
 pub fn tray(locale: &str, key: &str) -> &'static str {
-    let locale = match locale {
-        "en" | "ru" | "es" | "de" | "fr" | "it" | "pt-BR" | "pl" | "uk" | "tr" | "zh-CN" | "ja" | "ko" => locale,
-        _ => "en",
-    };
+    let locale = resolve_locale(locale);
     match (locale, key) {
         ("en", "tray_show") => "Show launcher",
         ("en", "tray_hide") => "Hide to tray",

@@ -1042,6 +1042,203 @@ pub async fn refresh_all_microsoft_accounts(
     statuses
 }
 
+// ─── Global Skin Library ──────────────────────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedSkin {
+    pub id: String,
+    pub name: String,
+    pub model: String,
+    pub data_url: String,
+    pub created_at: i64,
+}
+
+pub fn list_saved_skins(db: &Database) -> AppResult<Vec<SavedSkin>> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let rows: Vec<(String, String, String, String, i64)> = db.with_conn(|conn| {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, file_path, model, created_at FROM saved_skins ORDER BY created_at DESC",
+        )?;
+        let iter = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for item in iter {
+            out.push(item?);
+        }
+        Ok(out)
+    })?;
+
+    let mut out = Vec::new();
+    for (id, name, file_path, model, created_at) in rows {
+        let Ok(bytes) = std::fs::read(&file_path) else {
+            continue;
+        };
+        out.push(SavedSkin {
+            id,
+            name,
+            model,
+            data_url: format!("data:image/png;base64,{}", BASE64.encode(&bytes)),
+            created_at,
+        });
+    }
+    Ok(out)
+}
+
+pub async fn save_skin_to_library(
+    db: &Database,
+    paths: &LauncherPaths,
+    client: &reqwest::Client,
+    name: String,
+    model: String,
+    data_url: Option<String>,
+    username_lookup: Option<String>,
+) -> AppResult<SavedSkin> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
+    let skin_bytes: Vec<u8> = if let Some(raw_url) = data_url.filter(|s| !s.trim().is_empty()) {
+        if raw_url.starts_with("http://") || raw_url.starts_with("https://") {
+            let resp = client.get(raw_url.trim()).send().await?.error_for_status()?;
+            resp.bytes().await?.to_vec()
+        } else {
+            let b64 = raw_url
+                .split_once(',')
+                .map(|(_, b)| b)
+                .unwrap_or(&raw_url);
+            BASE64
+                .decode(b64.trim())
+                .map_err(|_| AppError::Validation("Некорректные данные PNG скина".into()))?
+        }
+    } else if let Some(nick) = username_lookup.filter(|s| !s.trim().is_empty()) {
+        let clean = nick.trim();
+        let url = format!("https://mc-heads.net/skin/{}", clean);
+        let resp = client.get(&url).send().await?.error_for_status()?;
+        resp.bytes().await?.to_vec()
+    } else {
+        return Err(AppError::Validation(
+            "Укажите PNG-файл скина или ник игрока".into(),
+        ));
+    };
+
+    if skin_bytes.len() < 64 || skin_bytes.len() > 2 * 1024 * 1024 {
+        return Err(AppError::Validation(
+            "Файл скина повреждён или превышает 2 МБ".into(),
+        ));
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let skins_dir = paths.root.join("skins");
+    std::fs::create_dir_all(&skins_dir)?;
+    let file_path = skins_dir.join(format!("{}.png", id));
+    crate::config::atomic_write(&file_path, &skin_bytes)?;
+
+    let clean_name = if name.trim().is_empty() {
+        "Skin".to_string()
+    } else {
+        name.trim().to_string()
+    };
+    let clean_model = if model == "slim" { "slim" } else { "classic" }.to_string();
+    let now = Utc::now().timestamp();
+    let file_path_str = file_path.to_string_lossy().to_string();
+
+    db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO saved_skins (id, name, file_path, model, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, clean_name, file_path_str, clean_model, now],
+        )?;
+        Ok(())
+    })?;
+
+    Ok(SavedSkin {
+        id,
+        name: clean_name,
+        model: clean_model,
+        data_url: format!("data:image/png;base64,{}", BASE64.encode(&skin_bytes)),
+        created_at: now,
+    })
+}
+
+pub fn delete_saved_skin(db: &Database, id: &str) -> AppResult<()> {
+    let file_path: Option<String> = db.with_conn(|conn| {
+        let p = conn
+            .query_row(
+                "SELECT file_path FROM saved_skins WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        conn.execute("DELETE FROM saved_skins WHERE id = ?1", params![id])?;
+        Ok(p)
+    })?;
+    if let Some(p) = file_path {
+        let _ = std::fs::remove_file(p);
+    }
+    Ok(())
+}
+
+pub async fn apply_saved_skin(
+    db: &Database,
+    client: &reqwest::Client,
+    account_id: &str,
+    skin_id: &str,
+) -> AppResult<Account> {
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+    let account = get_account(db, account_id)?
+        .ok_or_else(|| AppError::NotFound("Аккаунт не найден".into()))?;
+    let (file_path, model): (String, String) = db
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT file_path, model FROM saved_skins WHERE id = ?1",
+                params![skin_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(AppError::from)
+        })?
+        .ok_or_else(|| AppError::NotFound("Скин не найден в библиотеке".into()))?;
+
+    let bytes = std::fs::read(&file_path)?;
+    match account.account_type {
+        AccountType::Microsoft => {
+            let token = get_valid_microsoft_token(db, client, account_id).await?;
+            let profile = microsoft::upload_mc_skin(client, &token, bytes, &model).await?;
+            let active_skin = profile
+                .skins
+                .iter()
+                .find(|s| s.state.eq_ignore_ascii_case("ACTIVE"))
+                .or_else(|| profile.skins.first());
+            let active_cape = profile
+                .capes
+                .iter()
+                .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"));
+            update_account_skin_fields(
+                db,
+                account_id,
+                active_skin.map(|s| s.url.as_str()),
+                &model,
+                active_cape.map(|c| c.url.as_str()),
+            )
+        }
+        _ => {
+            let data_url = format!("data:image/png;base64,{}", BASE64.encode(&bytes));
+            update_account_skin_fields(
+                db,
+                account_id,
+                Some(&data_url),
+                &model,
+                account.cape_url.as_deref(),
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

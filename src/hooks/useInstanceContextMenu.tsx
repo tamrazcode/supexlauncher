@@ -2,7 +2,10 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Copy,
+  FolderMinus,
   FolderOpen,
+  FolderPlus,
+  FolderInput,
   Pencil,
   Play,
   Settings,
@@ -15,6 +18,8 @@ import { useAppStore } from "../stores/appStore";
 import { ContextMenu, type ContextMenuState } from "../components/ui/ContextMenu";
 import { PromptModal } from "../components/ui/PromptModal";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
+import { CloneInstanceModal } from "../components/CloneInstanceModal";
+import { loadGroups, saveGroups } from "../lib/instanceGroups";
 import type { Instance } from "../lib/types";
 
 export function useInstanceContextMenu() {
@@ -27,6 +32,7 @@ export function useInstanceContextMenu() {
 
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [renaming, setRenaming] = useState<Instance | null>(null);
+  const [cloning, setCloning] = useState<Instance | null>(null);
   const [deleting, setDeleting] = useState<Instance | null>(null);
 
   const openForInstance = (e: React.MouseEvent, inst: Instance) => {
@@ -39,6 +45,63 @@ export function useInstanceContextMenu() {
       st === "downloading" ||
       st === "launching" ||
       st === "running";
+
+    const groups = loadGroups();
+    const currentGroup = groups.find((g) => g.instanceIds.includes(inst.id));
+    const otherGroups = groups.filter((g) => g.id !== currentGroup?.id);
+
+    const groupMenuItems = [
+      {
+        label: "Создать группу инстансов",
+        icon: <FolderPlus className="w-3.5 h-3.5" />,
+        onClick: () => {
+          window.dispatchEvent(
+            new CustomEvent("supex:create-group-for-instance", {
+              detail: { instanceId: inst.id },
+            })
+          );
+        },
+      },
+      ...otherGroups.map((g) => ({
+        label: `В группу «${g.name}»`,
+        icon: <FolderInput className="w-3.5 h-3.5" />,
+        onClick: () => {
+          const updated = loadGroups().map((grp) => {
+            const without = grp.instanceIds.filter((id) => id !== inst.id);
+            if (grp.id === g.id) {
+              return { ...grp, instanceIds: [...without, inst.id] };
+            }
+            return { ...grp, instanceIds: without };
+          });
+          saveGroups(updated);
+          window.dispatchEvent(new CustomEvent("supex:groups-updated"));
+          pushToast({
+            type: "success",
+            title: `Перемещено в группу «${g.name}»`,
+          });
+        },
+      })),
+      ...(currentGroup
+        ? [
+            {
+              label: `Убрать из «${currentGroup.name}»`,
+              icon: <FolderMinus className="w-3.5 h-3.5" />,
+              onClick: () => {
+                const updated = loadGroups().map((grp) => ({
+                  ...grp,
+                  instanceIds: grp.instanceIds.filter((id) => id !== inst.id),
+                }));
+                saveGroups(updated);
+                window.dispatchEvent(new CustomEvent("supex:groups-updated"));
+                pushToast({
+                  type: "info",
+                  title: `Убрано из группы «${currentGroup.name}»`,
+                });
+              },
+            },
+          ]
+        : []),
+    ];
 
     setMenu({
       x: e.clientX,
@@ -90,27 +153,7 @@ export function useInstanceContextMenu() {
         {
           label: "Клонировать инстанс",
           icon: <Copy className="w-3.5 h-3.5" />,
-          onClick: async () => {
-            try {
-              const cloned = await api.cloneInstance(
-                inst.id,
-                `${inst.name} (Копия)`,
-                false,
-                true
-              );
-              await queryClient.invalidateQueries({ queryKey: ["instances"] });
-              pushToast({
-                type: "success",
-                title: `Создана копия «${cloned.name}»`,
-              });
-            } catch (err) {
-              pushToast({
-                type: "error",
-                title: "Ошибка клонирования",
-                description: formatError(err),
-              });
-            }
-          },
+          onClick: () => setCloning(inst),
         },
         {
           label: "Открыть папку",
@@ -122,6 +165,7 @@ export function useInstanceContextMenu() {
           icon: <Terminal className="w-3.5 h-3.5" />,
           onClick: () => openInstance(inst.id, "console"),
         },
+        ...groupMenuItems,
         {
           label: "Удалить инстанс",
           icon: <Trash2 className="w-3.5 h-3.5" />,
@@ -135,6 +179,38 @@ export function useInstanceContextMenu() {
   const modals = (
     <>
       <ContextMenu menu={menu} onClose={() => setMenu(null)} />
+      <CloneInstanceModal
+        instance={cloning}
+        onClose={() => setCloning(null)}
+        onConfirm={async (opts) => {
+          if (!cloning) return;
+          try {
+            const cloned = await api.cloneInstance(
+              cloning.id,
+              opts.newName,
+              opts.copyWorlds,
+              opts.copyConfigs,
+              {
+                copyMods: opts.copyMods,
+                copyResourcepacks: opts.copyResourcepacks,
+                copyShaderpacks: opts.copyShaderpacks,
+                copyScreenshots: opts.copyScreenshots,
+              }
+            );
+            await queryClient.invalidateQueries({ queryKey: ["instances"] });
+            pushToast({
+              type: "success",
+              title: `Создана копия «${cloned.name}»`,
+            });
+          } catch (err) {
+            pushToast({
+              type: "error",
+              title: "Ошибка клонирования",
+              description: formatError(err),
+            });
+          }
+        }}
+      />
       <PromptModal
         open={Boolean(renaming)}
         title="Переименовать инстанс"

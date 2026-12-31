@@ -36,6 +36,18 @@ pub struct ScreenshotInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct GlobalScreenshotInfo {
+    pub instance_id: String,
+    pub instance_name: String,
+    pub file_name: String,
+    pub path: String,
+    pub size_bytes: u64,
+    pub modified_at: i64,
+    pub data_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ServerPingResult {
     pub address: String,
     pub online: bool,
@@ -205,6 +217,147 @@ pub fn list_screenshots(instance_dir: &Path) -> AppResult<Vec<ScreenshotInfo>> {
     }
     out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
     Ok(out)
+}
+
+pub fn list_all_screenshots(
+    instances: &[crate::instances::Instance],
+) -> AppResult<Vec<GlobalScreenshotInfo>> {
+    let mut out = Vec::new();
+    for inst in instances {
+        let dir = PathBuf::from(&inst.dir_path).join("screenshots");
+        if !dir.is_dir() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.to_lowercase().ends_with(".png") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            let modified_at = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let Ok(bytes) = fs::read(&p) else {
+                continue;
+            };
+            out.push(GlobalScreenshotInfo {
+                instance_id: inst.id.clone(),
+                instance_name: inst.name.clone(),
+                file_name: name,
+                path: p.to_string_lossy().to_string(),
+                size_bytes: meta.len(),
+                modified_at,
+                data_url: format!("data:image/png;base64,{}", BASE64.encode(bytes)),
+            });
+        }
+    }
+    out.sort_by(|a, b| b.modified_at.cmp(&a.modified_at));
+    Ok(out)
+}
+
+pub fn copy_image_to_clipboard(path_str: &str) -> AppResult<()> {
+    let p = Path::new(path_str);
+    if !p.is_file() {
+        return Err(AppError::NotFound("Screenshot file not found".into()));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let esc = path_str.replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; \
+             Add-Type -AssemblyName System.Drawing; \
+             $img = [System.Drawing.Image]::FromFile('{}'); \
+             [System.Windows.Forms.Clipboard]::SetImage($img); \
+             $img.Dispose()",
+            esc
+        );
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-STA", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()?;
+        if !status.success() {
+            return Err(AppError::Other(
+                "Не удалось скопировать изображение в буфер обмена".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub async fn upload_screenshot_to_catbox(
+    client: &reqwest::Client,
+    path_str: &str,
+) -> AppResult<String> {
+    let p = Path::new(path_str);
+    if !p.is_file() {
+        return Err(AppError::NotFound("Screenshot file not found".into()));
+    }
+    let file_name = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "screenshot.png".to_string());
+    let bytes = fs::read(p)?;
+    let part = reqwest::multipart::Part::bytes(bytes)
+        .file_name(file_name)
+        .mime_str("image/png")
+        .map_err(|e| AppError::Other(e.to_string()))?;
+    let form = reqwest::multipart::Form::new()
+        .text("reqtype", "fileupload")
+        .part("fileToUpload", part);
+    let text = client
+        .post("https://catbox.moe/user/api.php")
+        .multipart(form)
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    let url = text.trim().to_string();
+    if !url.starts_with("https://") {
+        return Err(AppError::Other(format!("Catbox upload failed: {}", url)));
+    }
+    Ok(url)
+}
+
+pub fn delete_screenshot(
+    paths: &crate::config::LauncherPaths,
+    path_str: &str,
+) -> AppResult<()> {
+    let p = Path::new(path_str);
+    if !p.is_file() {
+        return Ok(());
+    }
+    let canon_inst = fs::canonicalize(paths.instances_dir())?;
+    let canon_target = fs::canonicalize(p)?;
+    if !canon_target.starts_with(&canon_inst) {
+        return Err(AppError::Security(
+            "Screenshot path must be inside instances directory".into(),
+        ));
+    }
+    if !canon_target
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("png"))
+        .unwrap_or(false)
+    {
+        return Err(AppError::Security("Only PNG screenshots can be deleted".into()));
+    }
+    fs::remove_file(canon_target)?;
+    Ok(())
 }
 
 pub fn read_options_txt(instance_dir: &Path) -> AppResult<BTreeMap<String, String>> {

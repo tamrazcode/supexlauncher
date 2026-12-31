@@ -88,6 +88,81 @@ export interface AuthStatus {
   error: string | null;
 }
 
+export interface SavedSkin {
+  id: string;
+  name: string;
+  model: "classic" | "slim" | string;
+  dataUrl: string;
+  createdAt: number;
+}
+
+export interface GlobalScreenshotInfo {
+  instanceId: string;
+  instanceName: string;
+  fileName: string;
+  path: string;
+  sizeBytes: number;
+  modifiedAt: number;
+  dataUrl: string;
+}
+
+export interface DetectedExternalInstance {
+  launcherName: string;
+  name: string;
+  path: string;
+  mcVersion: string;
+  loaderType: string;
+  loaderVersion: string | null;
+  modCount: number;
+}
+
+export interface SnapshotModEntry {
+  fileName: string;
+  sha1: string;
+  enabled: boolean;
+}
+
+export interface ModSnapshot {
+  id: string;
+  label: string;
+  createdAt: number;
+  modCount: number;
+  files: SnapshotModEntry[];
+}
+
+export interface ModpackUpdateInfo {
+  projectId: string;
+  title: string;
+  currentVersionId: string;
+  currentVersionNumber: string;
+  latestVersionId: string;
+  latestVersionNumber: string;
+  changelog: string | null;
+  mcVersion: string | null;
+}
+
+export interface ProcessStats {
+  pid: number;
+  memoryMb: number;
+  cpuPercent: number;
+  uptimeSecs: number;
+}
+
+export interface P2pTunnelInfo {
+  roomCode: string;
+  publicAddress: string;
+  localPort: number;
+  relayHost: string;
+  remotePort: number;
+}
+
+export interface JoinedRoomInfo {
+  roomCode: string;
+  remoteAddress: string;
+  localProxyPort: number;
+  motd: string;
+}
+
 export interface CreateOfflineAccountRequest {
   username: string;
   customUuid?: string | null;
@@ -302,7 +377,12 @@ export interface LoaderVersionInfo {
   mcVersion: string;
 }
 
-export type ResourceKind = "mod" | "resourcepack" | "shaderpack" | "datapack";
+export type ResourceKind =
+  | "mod"
+  | "plugin"
+  | "resourcepack"
+  | "shaderpack"
+  | "datapack";
 
 export interface InstalledResource {
   fileName: string;

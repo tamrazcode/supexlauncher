@@ -602,6 +602,10 @@ pub fn clone_instance(
     new_name: String,
     copy_worlds: bool,
     copy_configs: bool,
+    copy_mods: bool,
+    copy_resourcepacks: bool,
+    copy_shaderpacks: bool,
+    copy_screenshots: bool,
 ) -> AppResult<Instance> {
     let src = get_instance(db, paths, source_id)?
         .ok_or_else(|| AppError::NotFound(format!("Instance {} not found", source_id)))?;
@@ -635,18 +639,41 @@ pub fn clone_instance(
     let src_dir = PathBuf::from(&src.dir_path);
     let dst_dir = PathBuf::from(&created.dir_path);
 
-    for sub in ["mods", "resourcepacks", "shaderpacks"] {
-        let _ = copy_dir_recursive(&src_dir.join(sub), &dst_dir.join(sub), true);
+    if copy_mods {
+        let _ = copy_dir_recursive(&src_dir.join("mods"), &dst_dir.join("mods"), true);
+    }
+    if copy_resourcepacks {
+        let _ = copy_dir_recursive(
+            &src_dir.join("resourcepacks"),
+            &dst_dir.join("resourcepacks"),
+            true,
+        );
+    }
+    if copy_shaderpacks {
+        let _ = copy_dir_recursive(
+            &src_dir.join("shaderpacks"),
+            &dst_dir.join("shaderpacks"),
+            true,
+        );
     }
     if copy_configs {
         let _ = copy_dir_recursive(&src_dir.join("config"), &dst_dir.join("config"), false);
-        let opt = src_dir.join("options.txt");
-        if opt.is_file() {
-            let _ = fs::copy(&opt, dst_dir.join("options.txt"));
+        for fname in ["options.txt", "servers.dat"] {
+            let opt = src_dir.join(fname);
+            if opt.is_file() {
+                let _ = fs::copy(&opt, dst_dir.join(fname));
+            }
         }
     }
     if copy_worlds {
         let _ = copy_dir_recursive(&src_dir.join("saves"), &dst_dir.join("saves"), false);
+    }
+    if copy_screenshots {
+        let _ = copy_dir_recursive(
+            &src_dir.join("screenshots"),
+            &dst_dir.join("screenshots"),
+            true,
+        );
     }
 
     Ok(created)
@@ -772,7 +799,19 @@ mod tests {
         assert!(inst_path.join("instance.json").is_file());
         assert_eq!(inst.icon_path.as_deref(), Some("preset:emerald"));
 
-        let cloned = clone_instance(&db, &paths, &inst.id, "Clone 1".into(), false, true).unwrap();
+        let cloned = clone_instance(
+            &db,
+            &paths,
+            &inst.id,
+            "Clone 1".into(),
+            false,
+            true,
+            true,
+            true,
+            true,
+            false,
+        )
+        .unwrap();
         assert_eq!(cloned.name, "Clone 1");
 
         delete_instance(&db, &paths, &cloned.id).unwrap();

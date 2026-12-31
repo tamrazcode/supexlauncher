@@ -15,6 +15,7 @@ use crate::error::{AppError, AppResult};
 #[serde(rename_all = "lowercase")]
 pub enum ResourceKind {
     Mod,
+    Plugin,
     Resourcepack,
     Shaderpack,
     Datapack,
@@ -24,6 +25,7 @@ impl ResourceKind {
     pub fn folder_name(&self) -> &'static str {
         match self {
             ResourceKind::Mod => "mods",
+            ResourceKind::Plugin => "plugins",
             ResourceKind::Resourcepack => "resourcepacks",
             ResourceKind::Shaderpack => "shaderpacks",
             ResourceKind::Datapack => "datapacks",
@@ -441,6 +443,166 @@ pub fn delete_resource(path_str: &str) -> AppResult<()> {
     Ok(())
 }
 
+// ─── Mod Snapshots & Rollback (1.3) + Batch Toggle for Mod Bisect (1.4) ───────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotModEntry {
+    pub file_name: String,
+    pub sha1: String,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModSnapshot {
+    pub id: String,
+    pub label: String,
+    pub created_at: i64,
+    pub mod_count: usize,
+    pub files: Vec<SnapshotModEntry>,
+}
+
+pub fn create_mod_snapshot(
+    paths: &LauncherPaths,
+    instance_dir: &Path,
+    label: &str,
+) -> AppResult<ModSnapshot> {
+    let mods_dir = instance_dir.join("mods");
+    let mut files = Vec::new();
+    if mods_dir.is_dir() {
+        for entry in fs::read_dir(&mods_dir)?.flatten() {
+            let p = entry.path();
+            if !p.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let low = file_name.to_lowercase();
+            if !(low.ends_with(".jar") || low.ends_with(".jar.disabled")) {
+                continue;
+            }
+            let (sha1, _) = store_in_cas(paths, &p)?;
+            files.push(SnapshotModEntry {
+                enabled: !low.ends_with(".disabled"),
+                file_name,
+                sha1,
+            });
+        }
+    }
+    let now = chrono::Utc::now().timestamp();
+    let id = format!("snap-{}", now);
+    let snap = ModSnapshot {
+        id: id.clone(),
+        label: if label.trim().is_empty() {
+            "Снапшот модов".to_string()
+        } else {
+            label.trim().to_string()
+        },
+        created_at: now,
+        mod_count: files.len(),
+        files,
+    };
+    let snap_dir = instance_dir.join("supex-snapshots");
+    fs::create_dir_all(&snap_dir)?;
+    crate::config::atomic_write_json(&snap_dir.join(format!("{}.json", id)), &snap)?;
+    Ok(snap)
+}
+
+pub fn list_mod_snapshots(instance_dir: &Path) -> AppResult<Vec<ModSnapshot>> {
+    let snap_dir = instance_dir.join("supex-snapshots");
+    if !snap_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for entry in fs::read_dir(&snap_dir)?.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|e| e.to_str()) == Some("json") {
+            if let Ok(raw) = fs::read_to_string(&p) {
+                if let Ok(snap) = serde_json::from_str::<ModSnapshot>(&raw) {
+                    out.push(snap);
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(out)
+}
+
+pub fn restore_mod_snapshot(
+    paths: &LauncherPaths,
+    instance_dir: &Path,
+    snapshot_id: &str,
+) -> AppResult<usize> {
+    if snapshot_id.contains("..") || snapshot_id.contains('/') || snapshot_id.contains('\\') {
+        return Err(AppError::Security("Invalid snapshot id".into()));
+    }
+    let snap_path = instance_dir
+        .join("supex-snapshots")
+        .join(format!("{}.json", snapshot_id));
+    let raw = fs::read_to_string(&snap_path)
+        .map_err(|_| AppError::NotFound("Снапшот не найден".into()))?;
+    let snap: ModSnapshot = serde_json::from_str(&raw)?;
+
+    let mods_dir = instance_dir.join("mods");
+    fs::create_dir_all(&mods_dir)?;
+    // Remove current mod files
+    for entry in fs::read_dir(&mods_dir)?.flatten() {
+        let p = entry.path();
+        if p.is_file() {
+            let low = entry.file_name().to_string_lossy().to_lowercase();
+            if low.ends_with(".jar") || low.ends_with(".jar.disabled") {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+
+    let mut restored = 0usize;
+    for item in &snap.files {
+        let pool_path = cas_object_path(paths, &item.sha1);
+        if pool_path.is_file() {
+            let target = mods_dir.join(&item.file_name);
+            hardlink_or_copy(&pool_path, &target)?;
+            restored += 1;
+        }
+    }
+    Ok(restored)
+}
+
+/// Enables/disables mods in batch by base filename (used by Mod Bisect).
+pub fn set_mods_enabled_batch(
+    instance_dir: &Path,
+    enabled_base_names: &[String],
+) -> AppResult<()> {
+    let enabled_set: HashSet<String> = enabled_base_names
+        .iter()
+        .map(|s| s.strip_suffix(".disabled").unwrap_or(s).to_lowercase())
+        .collect();
+    let mods_dir = instance_dir.join("mods");
+    if !mods_dir.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&mods_dir)?.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let low = name.to_lowercase();
+        if !(low.ends_with(".jar") || low.ends_with(".jar.disabled")) {
+            continue;
+        }
+        let is_disabled = low.ends_with(".disabled");
+        let base_name = name.strip_suffix(".disabled").unwrap_or(&name);
+        let should_enable = enabled_set.contains(&base_name.to_lowercase());
+        if should_enable && is_disabled {
+            let _ = fs::rename(&p, mods_dir.join(base_name));
+        } else if !should_enable && !is_disabled {
+            let _ = fs::rename(&p, mods_dir.join(format!("{}.disabled", base_name)));
+        }
+    }
+    Ok(())
+}
+
 /// Garbage collector: deletes files from `<DataRoot>/resources/` that are not referenced by any instance.
 pub fn run_garbage_collector(paths: &LauncherPaths) -> AppResult<GcReport> {
     let pool = resources_pool_dir(paths);
@@ -459,7 +621,7 @@ pub fn run_garbage_collector(paths: &LauncherPaths) -> AppResult<GcReport> {
             if !inst_path.is_dir() {
                 continue;
             }
-            for sub in ["mods", "resourcepacks", "shaderpacks"] {
+            for sub in ["mods", "plugins", "resourcepacks", "shaderpacks"] {
                 let dir = inst_path.join(sub);
                 if let Ok(files) = fs::read_dir(dir) {
                     for f in files.flatten() {
@@ -484,6 +646,14 @@ pub fn run_garbage_collector(paths: &LauncherPaths) -> AppResult<GcReport> {
                                 }
                             }
                         }
+                    }
+                }
+            }
+            // Preserve files referenced by mod rollback snapshots
+            if let Ok(snaps) = list_mod_snapshots(&inst_path) {
+                for s in snaps {
+                    for f in s.files {
+                        active_hashes.insert(f.sha1);
                     }
                 }
             }

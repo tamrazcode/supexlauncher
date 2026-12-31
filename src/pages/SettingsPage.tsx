@@ -113,7 +113,14 @@ export function SettingsPage() {
     onSuccess: (saved) => {
       setSavedSettings(saved);
       queryClient.setQueryData(["app-settings"], saved);
-      setLocale(normalizeLocale(saved.locale));
+      if (!saved.locale || saved.locale === "auto") {
+        api
+          .getSystemLocale()
+          .then((sys) => setLocale(normalizeLocale(sys)))
+          .catch(() => setLocale("en"));
+      } else {
+        setLocale(normalizeLocale(saved.locale));
+      }
       pushToast({ type: "success", title: t.detail.saved });
     },
     onError: (e) =>
@@ -423,11 +430,14 @@ export function SettingsPage() {
                     {t.settings.language}
                   </label>
                   <CustomSelect
-                  value={draft.locale}
-                  onChange={(loc) => setDraft({ ...draft, locale: loc })}
-                  options={LOCALES.map((l) => ({ value: l.id, label: l.label }))}
-                  className="w-full"
-                />
+                    value={draft.locale || "auto"}
+                    onChange={(loc) => setDraft({ ...draft, locale: loc })}
+                    options={[
+                      { value: "auto", label: "Авто (язык системы)" },
+                      ...LOCALES.map((l) => ({ value: l.id, label: l.label })),
+                    ]}
+                    className="w-full"
+                  />
                 </div>
 
                 <div>

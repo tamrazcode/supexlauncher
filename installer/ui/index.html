@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Установка Supex</title>
+    <title>Supex Setup</title>
     <style>
       :root {
         --bg: #050608;
@@ -33,14 +33,18 @@
         background: rgba(7,8,11,0.85);
       }
       .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 13px; }
-      .logo {
-        width: 24px; height: 24px; border-radius: 8px;
-        background: linear-gradient(135deg, #34d399, #059669);
-        color: #09090b; display: flex; align-items: center; justify-content: center;
-        font-weight: 900; font-size: 13px;
-        box-shadow: 0 0 16px rgba(16,185,129,0.55);
+      .win-btns { display: flex; align-items: center; gap: 6px; }
+      .lang-select {
+        background: rgba(255,255,255,0.06);
+        border: 1px solid rgba(255,255,255,0.12);
+        color: #e4e4e7;
+        border-radius: 8px;
+        padding: 3px 8px;
+        font-size: 11px;
+        outline: none;
+        cursor: pointer;
       }
-      .win-btns { display: flex; gap: 6px; }
+      .lang-select option { background: #101218; color: #f4f4f5; }
       .win-btn { width: 28px; height: 28px; border-radius: 8px; border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px; transition: 0.15s; }
       .win-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
       .win-btn.close:hover { background: rgba(239,68,68,0.85); color: #fff; }
@@ -93,12 +97,10 @@
         background: rgba(10,12,16,0.88);
         border: 1px solid rgba(161,161,170,0.4);
         color: #d4d4d8;
-        box-shadow: inset 0 0 12px rgba(113,113,122,0.32);
       }
       .pill.ok {
         border-color: rgba(52,211,153,0.6);
         color: #6ee7b7;
-        box-shadow: inset 0 0 14px rgba(16,185,129,0.48), 0 0 12px -4px rgba(16,185,129,0.45);
       }
       .progress-wrap { margin-top: 12px; display: none; }
       .bar-bg { height: 7px; border-radius: 999px; background: rgba(255,255,255,0.08); overflow: hidden; }
@@ -113,9 +115,24 @@
     <div class="titlebar" data-tauri-drag-region>
       <div class="brand" data-tauri-drag-region>
         <img src="supex-logo.png" alt="Supex" style="width:24px;height:24px;border-radius:6px;object-fit:contain;" />
-        <span>Установка Supex</span>
+        <span id="tbTitle">Supex Setup</span>
       </div>
       <div class="win-btns">
+        <select id="langSelect" class="lang-select" title="Language">
+          <option value="en">EN</option>
+          <option value="ru">RU</option>
+          <option value="es">ES</option>
+          <option value="de">DE</option>
+          <option value="fr">FR</option>
+          <option value="it">IT</option>
+          <option value="pt-BR">PT</option>
+          <option value="pl">PL</option>
+          <option value="uk">UK</option>
+          <option value="tr">TR</option>
+          <option value="zh-CN">ZH</option>
+          <option value="ja">JA</option>
+          <option value="ko">KO</option>
+        </select>
         <button class="win-btn" id="minBtn">—</button>
         <button class="win-btn close" id="closeBtn">✕</button>
       </div>
@@ -126,34 +143,34 @@
         <div style="display:flex;align-items:center;gap:14px;margin-bottom:6px;">
           <img src="supex-logo.png" alt="Supex" style="width:44px;height:44px;border-radius:12px;object-fit:contain;flex-shrink:0;" />
           <div>
-            <h1 style="margin-bottom:2px;">Установка Supex</h1>
-            <p class="sub">Выберите папку установки — лаунчер сам проверит Java, создаст ярлыки и настроит автообновление.</p>
+            <h1 id="mainTitle" style="margin-bottom:2px;">Install Supex</h1>
+            <p class="sub" id="subTitle">Choose an install folder — Supex will check Java, create shortcuts, and set up auto-updates.</p>
           </div>
         </div>
 
         <div class="glow-card">
-          <label class="label">Папка установки</label>
+          <label class="label" id="dirLabel">Install folder</label>
           <div class="row">
             <input type="text" id="dirInput" />
-            <button class="btn" id="browseBtn">Обзор...</button>
+            <button class="btn" id="browseBtn">Browse...</button>
           </div>
           <div class="checks">
-            <label><input type="checkbox" id="desktopChk" checked /> Ярлык на рабочем столе</label>
-            <label><input type="checkbox" id="startChk" checked /> Ярлык в меню «Пуск»</label>
+            <label><input type="checkbox" id="desktopChk" checked /> <span id="desktopLbl">Desktop shortcut</span></label>
+            <label><input type="checkbox" id="startChk" checked /> <span id="startLbl">Start Menu shortcut</span></label>
           </div>
         </div>
 
         <div class="panel">
-          <label class="label">Проверка окружения Java</label>
+          <label class="label" id="javaLabel">Java environment check</label>
           <div class="java-pills" id="javaPills">
-            <span class="pill">Сканирование...</span>
+            <span class="pill" id="scanningPill">Scanning...</span>
           </div>
         </div>
 
         <div class="progress-wrap" id="progressWrap">
           <div class="bar-bg"><div class="bar-fill" id="barFill"></div></div>
           <div class="status-row">
-            <span id="statusText">Подготовка...</span>
+            <span id="statusText">Preparing...</span>
             <span id="pctText">0%</span>
           </div>
         </div>
@@ -163,12 +180,85 @@
       <div class="footer">
         <span class="ver">Supex Launcher</span>
         <div class="row">
-          <button class="btn btn-primary" id="installBtn">Установить Supex</button>
+          <button class="btn btn-primary" id="installBtn">Install Supex</button>
         </div>
       </div>
     </div>
 
     <script>
+      const I18N = {
+        en: { title: "Install Supex", sub: "Choose an install folder — Supex will check Java, create shortcuts, and set up auto-updates.", dir: "Install folder", browse: "Browse...", desktop: "Desktop shortcut", start: "Start Menu shortcut", java: "Java environment check", scanning: "Scanning...", found: "found", auto: "(auto)", preparing: "Preparing...", install: "Install Supex", launch: "Launch Supex" },
+        ru: { title: "Установка Supex", sub: "Выберите папку установки — лаунчер сам проверит Java, создаст ярлыки и настроит автообновление.", dir: "Папка установки", browse: "Обзор...", desktop: "Ярлык на рабочем столе", start: "Ярлык в меню «Пуск»", java: "Проверка окружения Java", scanning: "Сканирование...", found: "найдена", auto: "(авто)", preparing: "Подготовка...", install: "Установить Supex", launch: "Запустить Supex" },
+        es: { title: "Instalar Supex", sub: "Elige una carpeta de instalación — Supex comprobará Java, creará accesos directos y configurará actualizaciones.", dir: "Carpeta de instalación", browse: "Explorar...", desktop: "Acceso directo en escritorio", start: "Menú Inicio", java: "Comprobación de Java", scanning: "Escaneando...", found: "encontrada", auto: "(auto)", preparing: "Preparando...", install: "Instalar Supex", launch: "Iniciar Supex" },
+        de: { title: "Supex installieren", sub: "Wähle einen Installationsordner — Supex prüft Java, erstellt Verknüpfungen und richtet Updates ein.", dir: "Installationsordner", browse: "Durchsuchen...", desktop: "Desktop-Verknüpfung", start: "Startmenü-Verknüpfung", java: "Java-Umgebung prüfen", scanning: "Suche...", found: "gefunden", auto: "(auto)", preparing: "Vorbereitung...", install: "Supex installieren", launch: "Supex starten" },
+        fr: { title: "Installer Supex", sub: "Choisissez un dossier d'installation — Supex vérifiera Java, créera les raccourcis et configurera les mises à jour.", dir: "Dossier d'installation", browse: "Parcourir...", desktop: "Raccourci Bureau", start: "Menu Démarrer", java: "Vérification Java", scanning: "Analyse...", found: "trouvée", auto: "(auto)", preparing: "Préparation...", install: "Installer Supex", launch: "Lancer Supex" },
+        it: { title: "Installa Supex", sub: "Scegli una cartella — Supex controllerà Java, creerà i collegamenti e imposterà gli aggiornamenti.", dir: "Cartella di installazione", browse: "Sfoglia...", desktop: "Collegamento Desktop", start: "Menu Start", java: "Verifica ambiente Java", scanning: "Scansione...", found: "trovata", auto: "(auto)", preparing: "Preparazione...", install: "Installa Supex", launch: "Avvia Supex" },
+        "pt-BR": { title: "Instalar Supex", sub: "Escolha a pasta de instalação — o Supex verificará o Java, criará atalhos e configurará atualizações.", dir: "Pasta de instalação", browse: "Procurar...", desktop: "Atalho na Área de Trabalho", start: "Menu Iniciar", java: "Verificação do Java", scanning: "Verificando...", found: "encontrado", auto: "(auto)", preparing: "Preparando...", install: "Instalar Supex", launch: "Abrir Supex" },
+        pl: { title: "Zainstaluj Supex", sub: "Wybierz folder instalacji — Supex sprawdzi Javę, utworzy skróty i skonfiguruje aktualizacje.", dir: "Folder instalacji", browse: "Przeglądaj...", desktop: "Skrót na pulpicie", start: "Menu Start", java: "Sprawdzanie środowiska Java", scanning: "Skanowanie...", found: "znaleziona", auto: "(auto)", preparing: "Przygotowywanie...", install: "Zainstaluj Supex", launch: "Uruchom Supex" },
+        uk: { title: "Встановлення Supex", sub: "Оберіть папку встановлення — лаунчер сам перевірить Java, створить ярлики та налаштує оновлення.", dir: "Папка встановлення", browse: "Огляд...", desktop: "Ярлик на робочому столі", start: "Ярлик у меню «Пуск»", java: "Перевірка середовища Java", scanning: "Сканування...", found: "знайдено", auto: "(авто)", preparing: "Підготовка...", install: "Встановити Supex", launch: "Запустити Supex" },
+        tr: { title: "Supex Kurulumu", sub: "Kurulum klasörünü seçin — Supex Java'yı kontrol edecek, kısayollar oluşturacak ve güncellemeleri ayarlayacaktır.", dir: "Kurulum klasörü", browse: "Gözat...", desktop: "Masaüstü kısayolu", start: "Başlat Menüsü kısayolu", java: "Java ortamı kontrolü", scanning: "Taranıyor...", found: "bulundu", auto: "(oto)", preparing: "Hazırlanıyor...", install: "Supex'i Kur", launch: "Supex'i Başlat" },
+        "zh-CN": { title: "安装 Supex", sub: "选择安装目录 — Supex 将自动检测 Java、创建快捷方式并配置自动更新。", dir: "安装目录", browse: "浏览...", desktop: "桌面快捷方式", start: "开始菜单快捷方式", java: "Java 环境检测", scanning: "正在检测...", found: "已找到", auto: "(自动)", preparing: "准备中...", install: "安装 Supex", launch: "启动 Supex" },
+        ja: { title: "Supex のインストール", sub: "インストール先フォルダを選択してください — Java確認・ショートカット作成・自動更新を設定します。", dir: "インストール先フォルダ", browse: "参照...", desktop: "デスクトップショートカット", start: "スタートメニュー", java: "Java 環境チェック", scanning: "スキャン中...", found: "検出済み", auto: "(自動)", preparing: "準備中...", install: "Supex をインストール", launch: "Supex を起動" },
+        ko: { title: "Supex 설치", sub: "설치 폴더를 선택하세요 — Java 확인, 바로가기 생성 및 자동 업데이트를 설정합니다.", dir: "설치 폴더", browse: "찾아보기...", desktop: "바탕 화면 바로가기", start: "시작 메뉴 바로가기", java: "Java 환경 확인", scanning: "검색 중...", found: "감지됨", auto: "(자동)", preparing: "준비 중...", install: "Supex 설치", launch: "Supex 실행" }
+      };
+
+      function detectLang() {
+        const nav = (navigator.language || "en").toLowerCase();
+        if (nav.startsWith("ru")) return "ru";
+        if (nav.startsWith("uk")) return "uk";
+        if (nav.startsWith("es")) return "es";
+        if (nav.startsWith("de")) return "de";
+        if (nav.startsWith("fr")) return "fr";
+        if (nav.startsWith("it")) return "it";
+        if (nav.startsWith("pt")) return "pt-BR";
+        if (nav.startsWith("pl")) return "pl";
+        if (nav.startsWith("tr")) return "tr";
+        if (nav.startsWith("zh")) return "zh-CN";
+        if (nav.startsWith("ja")) return "ja";
+        if (nav.startsWith("ko")) return "ko";
+        return "en";
+      }
+
+      let currentLang = detectLang();
+      let cachedJava = null;
+      let installedExe = null;
+
+      function renderJavaPills() {
+        if (!cachedJava) return;
+        const d = I18N[currentLang] || I18N.en;
+        javaPills.innerHTML = "";
+        const items = [
+          { label: "Java 21", ok: cachedJava.hasJava21 },
+          { label: "Java 17", ok: cachedJava.hasJava17 },
+          { label: "Java 8", ok: cachedJava.hasJava8 },
+        ];
+        items.forEach((it) => {
+          const el = document.createElement("span");
+          el.className = "pill" + (it.ok ? " ok" : "");
+          el.textContent = (it.ok ? "✓ " : "• ") + it.label + " " + (it.ok ? d.found : d.auto);
+          javaPills.appendChild(el);
+        });
+      }
+
+      function applyLang(lang) {
+        currentLang = I18N[lang] ? lang : "en";
+        const d = I18N[currentLang];
+        document.documentElement.lang = currentLang;
+        document.title = d.title;
+        document.getElementById("tbTitle").textContent = d.title;
+        document.getElementById("mainTitle").textContent = d.title;
+        document.getElementById("subTitle").textContent = d.sub;
+        document.getElementById("dirLabel").textContent = d.dir;
+        document.getElementById("browseBtn").textContent = d.browse;
+        document.getElementById("desktopLbl").textContent = d.desktop;
+        document.getElementById("startLbl").textContent = d.start;
+        document.getElementById("javaLabel").textContent = d.java;
+        const sp = document.getElementById("scanningPill");
+        if (sp) sp.textContent = d.scanning;
+        installBtn.textContent = installedExe ? d.launch : d.install;
+        renderJavaPills();
+      }
+
       const { invoke } = window.__TAURI__.core;
       const { listen } = window.__TAURI__.event;
       const appWindow = window.__TAURI__.window.getCurrentWindow();
@@ -186,8 +276,11 @@
       const pctText = document.getElementById("pctText");
       const errBox = document.getElementById("errBox");
       const javaPills = document.getElementById("javaPills");
+      const langSelect = document.getElementById("langSelect");
 
-      let installedExe = null;
+      langSelect.value = currentLang;
+      langSelect.onchange = () => applyLang(langSelect.value);
+      applyLang(currentLang);
 
       document.getElementById("minBtn").onclick = () => appWindow.minimize();
       document.getElementById("closeBtn").onclick = () => appWindow.close();
@@ -195,18 +288,8 @@
       invoke("get_default_install_dir").then((d) => (dirInput.value = d));
 
       invoke("check_system_java").then((j) => {
-        javaPills.innerHTML = "";
-        const items = [
-          { label: "Java 21", ok: j.hasJava21 },
-          { label: "Java 17", ok: j.hasJava17 },
-          { label: "Java 8", ok: j.hasJava8 },
-        ];
-        items.forEach((it) => {
-          const el = document.createElement("span");
-          el.className = "pill" + (it.ok ? " ok" : "");
-          el.textContent = (it.ok ? "✓ " : "• ") + it.label + (it.ok ? " найдена" : " (авто)");
-          javaPills.appendChild(el);
-        });
+        cachedJava = j;
+        renderJavaPills();
       });
 
       browseBtn.onclick = async () => {
@@ -223,6 +306,7 @@
       });
 
       installBtn.onclick = async () => {
+        const d = I18N[currentLang] || I18N.en;
         if (installedExe) {
           await invoke("launch_installed_supex", { exePath: installedExe });
           appWindow.close();
@@ -232,6 +316,7 @@
         installBtn.disabled = true;
         browseBtn.disabled = true;
         progressWrap.style.display = "block";
+        statusText.textContent = d.preparing;
         try {
           installedExe = await invoke("run_install", {
             installDir: dirInput.value,
@@ -239,7 +324,7 @@
             startMenuShortcut: document.getElementById("startChk").checked,
           });
           installBtn.disabled = false;
-          installBtn.textContent = "Запустить Supex";
+          installBtn.textContent = d.launch;
         } catch (err) {
           errBox.textContent = String(err);
           errBox.style.display = "block";

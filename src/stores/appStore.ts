@@ -13,6 +13,7 @@ export type PageId =
   | "marketplace"
   | "marketplace-project"
   | "lan"
+  | "screenshots"
   | "accounts"
   | "settings";
 
@@ -62,6 +63,7 @@ interface AppStore {
   page: PageId;
   selectedInstanceId: string | null;
   selectedProject: MarketplaceSelection | null;
+  projectHistory: MarketplaceSelection[];
   marketplacePreset: MarketplacePreset | null;
   marketplaceTargetInstanceId: string;
   marketplaceTargetWorld: string;
@@ -77,6 +79,7 @@ interface AppStore {
   setPage: (page: PageId) => void;
   openInstance: (id: string, tab?: DetailTabId) => void;
   openMarketplaceProject: (sel: MarketplaceSelection) => void;
+  goBackMarketplaceProject: () => void;
   openMarketplaceForInstance: (instanceId: string, projectType: string) => void;
   setMarketplaceTargetInstanceId: (instanceId: string) => void;
   setMarketplaceTargetWorld: (world: string) => void;
@@ -100,6 +103,7 @@ export const useAppStore = create<AppStore>((set) => ({
   page: "home",
   selectedInstanceId: null,
   selectedProject: null,
+  projectHistory: [],
   marketplacePreset: null,
   marketplaceTargetInstanceId: "",
   marketplaceTargetWorld: "",
@@ -114,9 +118,41 @@ export const useAppStore = create<AppStore>((set) => ({
 
   setPage: (page) => set({ page }),
   openInstance: (id, tab = "overview") =>
-    set({ page: "instance-detail", selectedInstanceId: id, detailTab: tab }),
+    set({ page: "instance-detail", selectedInstanceId: id, detailTab: tab, projectHistory: [] }),
   openMarketplaceProject: (selectedProject) =>
-    set({ page: "marketplace-project", selectedProject }),
+    set((state) => {
+      const pushPrev =
+        state.page === "marketplace-project" &&
+        state.selectedProject &&
+        state.selectedProject.projectId !== selectedProject.projectId;
+      return {
+        page: "marketplace-project",
+        selectedProject,
+        projectHistory: pushPrev
+          ? [...state.projectHistory.slice(-15), state.selectedProject!]
+          : [],
+      };
+    }),
+  goBackMarketplaceProject: () =>
+    set((state) => {
+      if (state.projectHistory.length > 0) {
+        const prev = state.projectHistory[state.projectHistory.length - 1];
+        return {
+          page: "marketplace-project",
+          selectedProject: prev,
+          projectHistory: state.projectHistory.slice(0, -1),
+        };
+      }
+      if (state.selectedProject?.returnToInstanceId) {
+        return {
+          page: "instance-detail",
+          selectedInstanceId: state.selectedProject.returnToInstanceId,
+          detailTab: state.selectedProject.returnToTab ?? "mods",
+          projectHistory: [],
+        };
+      }
+      return { page: "marketplace", projectHistory: [] };
+    }),
   openMarketplaceForInstance: (instanceId, projectType) =>
     set({
       page: "marketplace",

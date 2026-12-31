@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
   Clock,
+  Download,
   FolderOpen,
   LayoutGrid,
   List,
@@ -18,6 +19,7 @@ import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
 import { InstanceAvatar } from "../components/InstanceIconPicker";
+import { ImportInstanceModal } from "../components/ImportInstanceModal";
 import { useInstanceContextMenu } from "../hooks/useInstanceContextMenu";
 
 function formatPlaytime(seconds: number, locale: string): string {
@@ -51,6 +53,7 @@ export function InstancesPage() {
   const t = getDict(locale);
 
   const [search, setSearch] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const instanceCtx = useInstanceContextMenu();
 
@@ -126,13 +129,23 @@ export function InstancesPage() {
           <p className="text-sm text-zinc-400 mt-0.5">{t.instances.subtitle}</p>
         </div>
 
-        <button
-          onClick={() => setCreateModalOpen(true)}
-          className="btn-luminous px-5 py-2.5 text-sm"
-        >
-          <Plus className="w-4 h-4" />
-          {t.instances.newInstance}
-        </button>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] text-xs font-semibold text-zinc-200 transition cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Импорт сборки
+          </button>
+          <button
+            onClick={() => setCreateModalOpen(true)}
+            className="btn-luminous px-5 py-2.5 text-sm"
+          >
+            <Plus className="w-4 h-4" />
+            {t.instances.newInstance}
+          </button>
+        </div>
       </div>
 
       {/* Search & view toggle */}
@@ -359,6 +372,10 @@ export function InstancesPage() {
         </div>
       )}
       {instanceCtx.modals}
+      <ImportInstanceModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+      />
     </div>
   );
 }
