@@ -553,7 +553,7 @@ export function InstanceDetailPage() {
     setUploadingLogs(true);
     try {
       const res = await api.uploadLogToMclogs(text);
-      await navigator.clipboard.writeText(res.url).catch(() => {});
+      await api.copyTextToClipboard(res.url).catch(() => {});
       showToast("success", `Ссылка скопирована: ${res.url}`);
     } catch (e) {
       showToast("error", formatError(e));
@@ -1254,7 +1254,7 @@ export function InstanceDetailPage() {
                       onClick={async () => {
                         try {
                           const code = await api.exportInstanceShareCode(inst.id);
-                          await navigator.clipboard.writeText(code).catch(() => {});
+                          await api.copyTextToClipboard(code).catch(() => {});
                           showToast(
                             "success",
                             "Код сборки SUPEX1 скопирован в буфер обмена"

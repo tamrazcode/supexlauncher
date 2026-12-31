@@ -154,7 +154,7 @@ export function AccountsPage() {
       const info = await api.msStartDeviceCode();
       setDeviceCode(info);
       setPollingMs(true);
-      await navigator.clipboard.writeText(info.userCode).catch(() => {});
+      await api.copyTextToClipboard(info.userCode).catch(() => {});
       pushToast({
         type: "info",
         title: `Код скопирован: ${info.userCode}`,
@@ -1008,8 +1008,8 @@ export function AccountsPage() {
                           <button
                             type="button"
                             onClick={() => {
-                              navigator.clipboard
-                                .writeText(deviceCode.userCode)
+                              api
+                                .copyTextToClipboard(deviceCode.userCode)
                                 .catch(() => {});
                               pushToast({
                                 type: "success",

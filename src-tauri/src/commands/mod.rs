@@ -327,6 +327,73 @@ pub fn list_all_screenshots(state: State<'_, AppState>) -> AppResult<Vec<GlobalS
 }
 
 #[tauri::command]
+pub fn copy_text_to_clipboard(text: String) -> AppResult<()> {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        const CF_UNICODETEXT: u32 = 13;
+        const GMEM_MOVEABLE: u32 = 0x0002;
+
+        #[link(name = "user32")]
+        extern "system" {
+            fn OpenClipboard(hwnd: *mut c_void) -> i32;
+            fn EmptyClipboard() -> i32;
+            fn SetClipboardData(format: u32, mem: *mut c_void) -> *mut c_void;
+            fn CloseClipboard() -> i32;
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GlobalAlloc(flags: u32, bytes: usize) -> *mut c_void;
+            fn GlobalLock(mem: *mut c_void) -> *mut c_void;
+            fn GlobalUnlock(mem: *mut c_void) -> i32;
+            fn GlobalFree(mem: *mut c_void) -> *mut c_void;
+        }
+
+        let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
+        let byte_len = wide.len() * std::mem::size_of::<u16>();
+
+        unsafe {
+            let mut opened = false;
+            for _ in 0..10 {
+                if OpenClipboard(std::ptr::null_mut()) != 0 {
+                    opened = true;
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if !opened {
+                return Err(AppError::Other("Не удалось открыть буфер обмена Windows".into()));
+            }
+            EmptyClipboard();
+            let hmem = GlobalAlloc(GMEM_MOVEABLE, byte_len);
+            if hmem.is_null() {
+                CloseClipboard();
+                return Err(AppError::Other("Не удалось выделить память для буфера обмена".into()));
+            }
+            let ptr = GlobalLock(hmem) as *mut u16;
+            if ptr.is_null() {
+                GlobalFree(hmem);
+                CloseClipboard();
+                return Err(AppError::Other("Не удалось заблокировать память буфера обмена".into()));
+            }
+            std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr, wide.len());
+            GlobalUnlock(hmem);
+            if SetClipboardData(CF_UNICODETEXT, hmem).is_null() {
+                GlobalFree(hmem);
+                CloseClipboard();
+                return Err(AppError::Other("Не удалось записать текст в буфер обмена".into()));
+            }
+            CloseClipboard();
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = text;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 pub fn copy_image_to_clipboard(path: String) -> AppResult<()> {
     worlds::copy_image_to_clipboard(&path)
 }

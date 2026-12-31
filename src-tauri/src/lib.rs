@@ -286,6 +286,7 @@ pub fn run() {
             commands::delete_saved_skin,
             commands::apply_saved_skin,
             commands::list_all_screenshots,
+            commands::copy_text_to_clipboard,
             commands::copy_image_to_clipboard,
             commands::upload_screenshot_to_catbox,
             commands::delete_screenshot_file,

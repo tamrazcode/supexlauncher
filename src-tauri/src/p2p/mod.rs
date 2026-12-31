@@ -1,10 +1,13 @@
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::process::Command;
 use tokio::sync::oneshot;
 
 use crate::error::{AppError, AppResult};
@@ -119,7 +122,192 @@ pub async fn broadcast_lan_world(motd: &str, port: u16) -> AppResult<()> {
     Ok(())
 }
 
-// ─── P2P Tunnel via Bore Protocol (2.1) ───────────────────────────────────────
+// ─── Room Code Codec ──────────────────────────────────────────────────────────
+
+pub fn encode_room_code(remote_port: u16) -> String {
+    let mut n = remote_port as u32;
+    const CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut out = Vec::new();
+    if n == 0 {
+        out.push(b'0');
+    } else {
+        while n > 0 {
+            out.push(CHARS[(n % 36) as usize]);
+            n /= 36;
+        }
+        out.reverse();
+    }
+    format!("SUPEX-{}", String::from_utf8_lossy(&out))
+}
+
+pub fn encode_address_room_code(address: &str) -> String {
+    format!("SUPEX2-{}", URL_SAFE_NO_PAD.encode(address.as_bytes()))
+}
+
+pub fn decode_room_target(input: &str) -> AppResult<(String, String)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::Validation("Введите код комнаты или адрес".into()));
+    }
+    if let Some(b64) = trimmed
+        .strip_prefix("SUPEX2-")
+        .or_else(|| trimmed.strip_prefix("supex2-"))
+    {
+        let decoded = URL_SAFE_NO_PAD
+            .decode(b64.trim())
+            .map_err(|_| AppError::Validation("Неверный формат кода комнаты SUPEX2".into()))?;
+        let addr = String::from_utf8(decoded)
+            .map_err(|_| AppError::Validation("Неверный код комнаты".into()))?;
+        return Ok((trimmed.to_string(), addr));
+    }
+    let upper = trimmed.to_uppercase();
+    if let Some(code) = upper.strip_prefix("SUPEX-") {
+        let port = u16::from_str_radix(code.trim(), 36)
+            .map_err(|_| AppError::Validation("Неверный формат кода комнаты SUPEX-XXXX".into()))?;
+        return Ok((upper, format!("{}:{}", DEFAULT_BORE_RELAY, port)));
+    }
+    let clean = trimmed
+        .strip_prefix("tcp://")
+        .unwrap_or(trimmed)
+        .to_string();
+    if clean.contains(':') {
+        return Ok((clean.clone(), clean));
+    }
+    Err(AppError::Validation(
+        "Укажите код комнаты (SUPEX2-...) или адрес host:port".into(),
+    ))
+}
+
+// ─── P2P Tunnel via Pinggy (TCP over 443, zero signup) + Custom Bore fallback ─
+
+async fn start_pinggy_tunnel(local_port: u16) -> AppResult<P2pTunnelInfo> {
+    let askpass_path = std::env::temp_dir().join("supex_ssh_askpass.cmd");
+    #[cfg(windows)]
+    {
+        let _ = std::fs::write(&askpass_path, "@echo.\r\n");
+    }
+
+    let ssh_bin = if cfg!(windows) {
+        let sys_ssh = std::path::Path::new(r"C:\Windows\System32\OpenSSH\ssh.exe");
+        if sys_ssh.is_file() {
+            sys_ssh.to_string_lossy().to_string()
+        } else {
+            "ssh.exe".to_string()
+        }
+    } else {
+        "ssh".to_string()
+    };
+
+    let mut cmd = Command::new(&ssh_bin);
+    cmd.args([
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        if cfg!(windows) {
+            "UserKnownHostsFile=NUL"
+        } else {
+            "UserKnownHostsFile=/dev/null"
+        },
+        "-o",
+        "ServerAliveInterval=25",
+        "-o",
+        "ServerAliveCountMax=3",
+        "-o",
+        "ConnectTimeout=10",
+        "-p",
+        "443",
+        "-R",
+        &format!("0:127.0.0.1:{}", local_port),
+        "tcp@a.pinggy.io",
+    ])
+    .env("SSH_ASKPASS", askpass_path.to_string_lossy().to_string())
+    .env("SSH_ASKPASS_REQUIRE", "force")
+    .env("DISPLAY", "1")
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    let mut child = cmd.spawn().map_err(|e| {
+        AppError::Other(format!(
+            "Не удалось запустить встроенный OpenSSH клиент ({}): {}",
+            ssh_bin, e
+        ))
+    })?;
+
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| AppError::Other("Не удалось открыть stdout туннеля".into()))?;
+    let mut reader = BufReader::new(stdout).lines();
+
+    let public_address = tokio::time::timeout(Duration::from_secs(14), async {
+        while let Ok(Some(line)) = reader.next_line().await {
+            if let Some(pos) = line.find("tcp://") {
+                let raw = line[pos + 6..].trim();
+                let addr = raw.split_whitespace().next().unwrap_or("").trim();
+                if addr.contains(':') {
+                    return Ok::<String, AppError>(addr.to_string());
+                }
+            }
+        }
+        Err(AppError::Other(
+            "Ретранслятор Pinggy закрыл соединение до выдачи адреса".into(),
+        ))
+    })
+    .await
+    .map_err(|_| AppError::Other("Таймаут получения адреса P2P-комнаты от Pinggy".into()))??;
+
+    let remote_port = public_address
+        .rsplit_once(':')
+        .and_then(|(_, p)| p.parse::<u16>().ok())
+        .unwrap_or(0);
+    let room_code = encode_address_room_code(&public_address);
+
+    let info = P2pTunnelInfo {
+        room_code,
+        public_address,
+        local_port,
+        relay_host: "a.pinggy.io".to_string(),
+        remote_port,
+    };
+
+    let (stop_tx, mut stop_rx) = oneshot::channel::<()>();
+    {
+        let mut guard = tunnel_state().lock().unwrap();
+        *guard = Some(ActiveTunnel {
+            info: info.clone(),
+            stop_tx: Some(stop_tx),
+        });
+    }
+
+    let state_ref = tunnel_state().clone();
+    tokio::spawn(async move {
+        // Keep draining stdout so the child never blocks on a full pipe
+        let drain = tokio::spawn(async move {
+            while let Ok(Some(_)) = reader.next_line().await {}
+        });
+        tokio::select! {
+            _ = &mut stop_rx => {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+            _ = child.wait() => {}
+        }
+        drain.abort();
+        if let Ok(mut guard) = state_ref.lock() {
+            *guard = None;
+        }
+    });
+
+    Ok(info)
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 enum BoreClientMsg {
@@ -165,57 +353,13 @@ async fn read_null_json<T: for<'de> Deserialize<'de>>(
     }
 }
 
-pub fn encode_room_code(remote_port: u16) -> String {
-    let mut n = remote_port as u32;
-    const CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    let mut out = Vec::new();
-    if n == 0 {
-        out.push(b'0');
-    } else {
-        while n > 0 {
-            out.push(CHARS[(n % 36) as usize]);
-            n /= 36;
-        }
-        out.reverse();
-    }
-    format!("SUPEX-{}", String::from_utf8_lossy(&out))
-}
-
-pub fn decode_room_target(input: &str) -> AppResult<(String, String)> {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        return Err(AppError::Validation("Введите код комнаты или адрес".into()));
-    }
-    let upper = trimmed.to_uppercase();
-    if let Some(code) = upper.strip_prefix("SUPEX-") {
-        let port = u16::from_str_radix(code.trim(), 36)
-            .map_err(|_| AppError::Validation("Неверный формат кода комнаты SUPEX-XXXX".into()))?;
-        return Ok((upper, format!("{}:{}", DEFAULT_BORE_RELAY, port)));
-    }
-    if trimmed.contains(':') {
-        return Ok((trimmed.to_string(), trimmed.to_string()));
-    }
-    Err(AppError::Validation(
-        "Укажите код вида SUPEX-XXXX или адрес host:port".into(),
-    ))
-}
-
-pub async fn start_p2p_tunnel(
-    local_port: u16,
-    relay_host: Option<String>,
-) -> AppResult<P2pTunnelInfo> {
-    stop_p2p_tunnel();
-    let relay = relay_host
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| DEFAULT_BORE_RELAY.to_string());
-
+async fn start_bore_tunnel(local_port: u16, relay: String) -> AppResult<P2pTunnelInfo> {
     let mut control = tokio::time::timeout(
         Duration::from_secs(8),
         TcpStream::connect((relay.as_str(), BORE_CONTROL_PORT)),
     )
     .await
-    .map_err(|_| AppError::Other("Таймаут подключения к P2P-ретранслятору".into()))??;
+    .map_err(|_| AppError::Other("Таймаут подключения к bore-ретранслятору".into()))??;
 
     write_null_json(&mut control, &BoreClientMsg::Hello(0)).await?;
     let mut read_buf = Vec::new();
@@ -229,21 +373,18 @@ pub async fn start_p2p_tunnel(
     let remote_port = match first {
         BoreServerMsg::Hello(port) => port,
         BoreServerMsg::Error(e) => return Err(AppError::Other(e)),
-        _ => {
-            return Err(AppError::Other(
-                "Неожиданный ответ от P2P-ретранслятора".into(),
-            ))
-        }
+        _ => return Err(AppError::Other("Неожиданный ответ от ретранслятора".into())),
     };
 
+    let public_address = format!("{}:{}", relay, remote_port);
     let room_code = if relay == DEFAULT_BORE_RELAY {
         encode_room_code(remote_port)
     } else {
-        format!("{}:{}", relay, remote_port)
+        encode_address_room_code(&public_address)
     };
     let info = P2pTunnelInfo {
         room_code,
-        public_address: format!("{}:{}", relay, remote_port),
+        public_address,
         local_port,
         relay_host: relay.clone(),
         remote_port,
@@ -292,6 +433,23 @@ pub async fn start_p2p_tunnel(
     });
 
     Ok(info)
+}
+
+pub async fn start_p2p_tunnel(
+    local_port: u16,
+    relay_host: Option<String>,
+) -> AppResult<P2pTunnelInfo> {
+    stop_p2p_tunnel();
+    let custom = relay_host
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    match custom.as_deref() {
+        None | Some("pinggy") | Some("a.pinggy.io") | Some("auto") => {
+            start_pinggy_tunnel(local_port).await
+        }
+        Some(other) => start_bore_tunnel(local_port, other.to_string()).await,
+    }
 }
 
 pub fn stop_p2p_tunnel() {
@@ -400,5 +558,9 @@ mod tests {
         let code = encode_room_code(42123);
         let (_, addr) = decode_room_target(&code).unwrap();
         assert_eq!(addr, "bore.pub:42123");
+
+        let code2 = encode_address_room_code("abc.run.pinggy-free.link:41855");
+        let (_, addr2) = decode_room_target(&code2).unwrap();
+        assert_eq!(addr2, "abc.run.pinggy-free.link:41855");
     }
 }

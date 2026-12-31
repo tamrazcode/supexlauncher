@@ -1,4 +1,5 @@
 pub mod microsoft;
+pub mod offline_skin_server;
 pub mod secrets;
 pub mod yggdrasil;
 
@@ -669,14 +670,63 @@ pub async fn resolve_launch_credentials(
     on_progress: Option<ProgressCallback>,
 ) -> AppResult<LaunchAuth> {
     match account.account_type {
-        AccountType::Offline => Ok(LaunchAuth {
-            username: account.username.clone(),
-            uuid_nodash: account.uuid.replace('-', ""),
-            access_token: "0".to_string(),
-            user_type: "legacy".to_string(),
-            xuid: "0".to_string(),
-            extra_jvm_args: Vec::new(),
-        }),
+        AccountType::Offline => {
+            let uuid_nodash = account.uuid.replace('-', "");
+            let mut extra_jvm_args = Vec::new();
+
+            // If the offline account has a custom skin, spin up our embedded local Yggdrasil
+            // skin server and attach authlib-injector so Minecraft actually renders the skin in-game.
+            if let Some(skin_src) = account.skin_url.as_deref().filter(|s| !s.trim().is_empty()) {
+                use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+                let png_bytes_opt: Option<Vec<u8>> = if skin_src.starts_with("data:") {
+                    skin_src
+                        .split_once(',')
+                        .and_then(|(_, b64)| BASE64.decode(b64.trim()).ok())
+                } else if skin_src.starts_with("http://") || skin_src.starts_with("https://") {
+                    match downloader.client().get(skin_src).send().await {
+                        Ok(resp) if resp.status().is_success() => {
+                            resp.bytes().await.ok().map(|b| b.to_vec())
+                        }
+                        _ => None,
+                    }
+                } else {
+                    std::fs::read(skin_src).ok()
+                };
+
+                if let Some(png_bytes) = png_bytes_opt {
+                    if let (Ok(jar_path), Ok((api_url, prefetched))) = (
+                        yggdrasil::ensure_authlib_injector(downloader, paths, on_progress).await,
+                        offline_skin_server::register_offline_skin(
+                            &account.username,
+                            &uuid_nodash,
+                            &account.skin_model,
+                            png_bytes,
+                        )
+                        .await,
+                    ) {
+                        extra_jvm_args.push(format!(
+                            "-javaagent:{}={}",
+                            jar_path.display(),
+                            api_url
+                        ));
+                        extra_jvm_args.push(format!(
+                            "-Dauthlibinjector.yggdrasil.prefetched={}",
+                            prefetched
+                        ));
+                        extra_jvm_args.push("-Dauthlibinjector.noShowServerName".to_string());
+                    }
+                }
+            }
+
+            Ok(LaunchAuth {
+                username: account.username.clone(),
+                uuid_nodash,
+                access_token: "0".to_string(),
+                user_type: "legacy".to_string(),
+                xuid: "0".to_string(),
+                extra_jvm_args,
+            })
+        }
         AccountType::Microsoft => {
             let mut tokens = match secrets::load_tokens(&account.id)? {
                 Some(tokens) => tokens,

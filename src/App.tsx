@@ -154,18 +154,32 @@ export function App() {
         setPage("settings");
       } else if (
         e.key === "F5" ||
-        (e.ctrlKey && ["r", "p", "s", "u"].includes(e.key.toLowerCase())) ||
+        e.key === "F7" ||
+        e.key === "F12" ||
+        (e.ctrlKey && ["r", "p", "s", "u", "f", "g", "h", "j", "+", "-", "=", "0"].includes(e.key.toLowerCase())) ||
         (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"))
       ) {
         e.preventDefault();
       }
     };
 
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey) e.preventDefault();
+    };
+    const onDragOver = (e: DragEvent) => e.preventDefault();
+    const onDrop = (e: DragEvent) => e.preventDefault();
+
     window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("wheel", onWheel, { passive: false });
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("drop", onDrop);
     return () => {
       window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("drop", onDrop);
     };
   }, [setCreateModalOpen, setPage]);
 

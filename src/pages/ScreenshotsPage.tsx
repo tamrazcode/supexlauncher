@@ -99,7 +99,7 @@ export function ScreenshotsPage() {
     try {
       const url = await api.uploadScreenshotToCatbox(shot.path);
       setUploadedLinks((prev) => ({ ...prev, [shot.path]: url }));
-      await navigator.clipboard.writeText(url).catch(() => {});
+      await api.copyTextToClipboard(url).catch(() => {});
       pushToast({
         type: "success",
         title: "Ссылка скопирована в буфер обмена",
@@ -233,7 +233,7 @@ export function ScreenshotsPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard.writeText(uploadedUrl).catch(() => {});
+                        api.copyTextToClipboard(uploadedUrl).catch(() => {});
                         pushToast({ type: "success", title: "Ссылка скопирована" });
                       }}
                       className="w-full px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-mono text-emerald-300 truncate text-left hover:bg-emerald-500/15 transition cursor-pointer"

@@ -1189,7 +1189,7 @@ export function MarketplaceProjectPage() {
                     <button
                       type="button"
                       onClick={() => {
-                        navigator.clipboard.writeText(details.id).catch(() => {});
+                        api.copyTextToClipboard(details.id).catch(() => {});
                         pushToast({
                           type: "success",
                           title: `ID скопирован: ${details.id}`,

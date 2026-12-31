@@ -98,7 +98,7 @@ export function LanMultiplayerPage() {
     instances.find((i) => i.id === qpInstanceId) ?? instances[0] ?? null;
 
   const copyValue = (val: string, label: string) => {
-    navigator.clipboard.writeText(val).catch(() => {});
+    api.copyTextToClipboard(val).catch(() => {});
     setCopiedText(val);
     setTimeout(() => setCopiedText(null), 1600);
     pushToast({ type: "success", title: `${label} скопирован` });
@@ -399,12 +399,12 @@ export function LanMultiplayerPage() {
                   </div>
                   <div>
                     <label className="block text-xs text-zinc-400 mb-1">
-                      Ретранслятор (по умолчанию bore.pub)
+                      Ретранслятор (по умолчанию Pinggy)
                     </label>
                     <input
                       value={relayHost}
                       onChange={(e) => setRelayHost(e.target.value)}
-                      placeholder="bore.pub"
+                      placeholder="Авто (Pinggy TCP 443)"
                       className="w-full px-3.5 py-2.5 rounded-2xl border border-white/10 bg-black/50 text-xs font-mono text-white outline-none focus:border-white/25"
                     />
                   </div>

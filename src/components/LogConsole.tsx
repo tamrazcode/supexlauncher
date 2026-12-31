@@ -70,7 +70,7 @@ export function LogConsole({ instanceId }: LogConsoleProps) {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(filtered.map((l) => l.line).join("\n"));
+      await api.copyTextToClipboard(filtered.map((l) => l.line).join("\n"));
       showToast("success", locale === "ru" ? "Логи скопированы" : "Logs copied");
     } catch (e) {
       showToast("error", formatError(e));

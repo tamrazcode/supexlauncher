@@ -320,6 +320,8 @@ export const api = {
     invoke<ScreenshotInfo[]>("list_instance_screenshots", { instanceId }),
   listAllScreenshots: () =>
     invoke<GlobalScreenshotInfo[]>("list_all_screenshots"),
+  copyTextToClipboard: (text: string) =>
+    invoke<void>("copy_text_to_clipboard", { text }),
   copyImageToClipboard: (path: string) =>
     invoke<void>("copy_image_to_clipboard", { path }),
   uploadScreenshotToCatbox: (path: string) =>
