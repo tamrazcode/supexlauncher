@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">SUPEX LAUNCHER</h1>
-<h2 align="center">v0.4.1</h2>
+<h2 align="center">v0.4.2</h2>
 
 <p align="center">
   Универсальный лаунчер Minecraft на Tauri v2, Rust и React 19.<br>
