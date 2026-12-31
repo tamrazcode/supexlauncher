@@ -4,6 +4,7 @@ import {
   Camera,
   Check,
   Copy,
+  ExternalLink,
   FolderOpen,
   Image as ImageIcon,
   Loader2,
@@ -230,16 +231,28 @@ export function ScreenshotsPage() {
                   </div>
 
                   {uploadedUrl && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        api.copyTextToClipboard(uploadedUrl).catch(() => {});
-                        pushToast({ type: "success", title: "Ссылка скопирована" });
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-mono text-emerald-300 truncate text-left hover:bg-emerald-500/15 transition cursor-pointer"
-                    >
-                      {uploadedUrl}
-                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => api.openExternalUrl(uploadedUrl)}
+                        className="flex-1 min-w-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 text-[11px] font-mono text-emerald-300 text-left hover:bg-emerald-500/15 transition cursor-pointer"
+                        title="Открыть ссылку в браузере"
+                      >
+                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <span className="truncate">{uploadedUrl}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          api.copyTextToClipboard(uploadedUrl).catch(() => {});
+                          pushToast({ type: "success", title: "Ссылка скопирована" });
+                        }}
+                        className="p-1.5 rounded-xl border border-emerald-500/25 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 transition cursor-pointer shrink-0"
+                        title="Скопировать ссылку"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   )}
 
                   <div className="flex items-center gap-1.5 pt-0.5">

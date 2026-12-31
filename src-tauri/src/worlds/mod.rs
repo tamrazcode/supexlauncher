@@ -311,26 +311,60 @@ pub async fn upload_screenshot_to_catbox(
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "screenshot.png".to_string());
     let bytes = fs::read(p)?;
+
+    // 1. Primary: freeimage.host (direct CDN https://iili.io/... works globally without VPN)
+    if let Ok(part) = reqwest::multipart::Part::bytes(bytes.clone())
+        .file_name(file_name.clone())
+        .mime_str("image/png")
+    {
+        let form = reqwest::multipart::Form::new()
+            .text("key", "6d207e02198a847aa98d0a2a901485a5")
+            .text("action", "upload")
+            .text("format", "json")
+            .part("source", part);
+        if let Ok(resp) = client
+            .post("https://freeimage.host/api/1/upload")
+            .multipart(form)
+            .send()
+            .await
+        {
+            if let Ok(val) = resp.json::<serde_json::Value>().await {
+                if let Some(url) = val
+                    .get("image")
+                    .and_then(|img| img.get("url").or_else(|| img.get("display_url")))
+                    .and_then(|u| u.as_str())
+                {
+                    if url.starts_with("https://") {
+                        return Ok(url.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: tmpfiles.org
     let part = reqwest::multipart::Part::bytes(bytes)
         .file_name(file_name)
         .mime_str("image/png")
         .map_err(|e| AppError::Other(e.to_string()))?;
-    let form = reqwest::multipart::Form::new()
-        .text("reqtype", "fileupload")
-        .part("fileToUpload", part);
-    let text = client
-        .post("https://catbox.moe/user/api.php")
+    let form = reqwest::multipart::Form::new().part("file", part);
+    let val: serde_json::Value = client
+        .post("https://tmpfiles.org/api/v1/upload")
         .multipart(form)
         .send()
         .await?
         .error_for_status()?
-        .text()
+        .json()
         .await?;
-    let url = text.trim().to_string();
-    if !url.starts_with("https://") {
-        return Err(AppError::Other(format!("Catbox upload failed: {}", url)));
-    }
-    Ok(url)
+    let raw_url = val
+        .get("data")
+        .and_then(|d| d.get("url"))
+        .and_then(|u| u.as_str())
+        .ok_or_else(|| AppError::Other("Не удалось получить ссылку на загруженный скриншот".into()))?;
+    let direct = raw_url
+        .replacen("http://tmpfiles.org/", "https://tmpfiles.org/dl/", 1)
+        .replacen("https://tmpfiles.org/", "https://tmpfiles.org/dl/", 1);
+    Ok(direct)
 }
 
 pub fn delete_screenshot(
