@@ -585,7 +585,15 @@ export function MarketplacePage() {
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-zinc-400">
-                        <div className="flex items-center gap-2.5 font-mono min-w-0">
+                        <div
+                          className="flex items-center gap-2.5 font-mono flex-1 min-w-0 overflow-hidden pr-2"
+                          style={{
+                            WebkitMaskImage:
+                              "linear-gradient(to right, #000 78%, transparent 100%)",
+                            maskImage:
+                              "linear-gradient(to right, #000 78%, transparent 100%)",
+                          }}
+                        >
                           <span className="inline-flex items-center gap-1 text-zinc-200 whitespace-nowrap shrink-0">
                             <Download className="w-3 h-3 text-zinc-400 shrink-0" />
                             {formatDownloads(proj.downloads)}
@@ -609,7 +617,7 @@ export function MarketplacePage() {
                               proj.iconUrl
                             )
                           }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-[11px] font-bold transition cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-[11px] font-bold transition cursor-pointer shrink-0"
                         >
                           {installingId === proj.id ? (
                             <Loader2 className="w-3 h-3 animate-spin" />
