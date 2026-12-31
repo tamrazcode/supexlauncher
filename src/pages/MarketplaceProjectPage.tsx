@@ -956,7 +956,7 @@ export function MarketplaceProjectPage() {
                               returnToTab: selected.returnToTab,
                             })
                           }
-                          className="w-full flex items-center gap-2.5 p-2 rounded-2xl border border-white/[0.06] bg-white/[0.025] hover:bg-white/[0.07] hover:border-white/15 transition text-left cursor-pointer group"
+                          className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-white/[0.05] transition text-left cursor-pointer group"
                         >
                           {dep.iconUrl ? (
                             <img

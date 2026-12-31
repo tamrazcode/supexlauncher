@@ -954,7 +954,7 @@ export function InstanceDetailPage() {
               </div>
 
               {(overviewPacksQuery.data ?? []).length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-5 text-center text-xs text-zinc-500">
+                <div className="py-5 text-center text-xs text-zinc-500">
                   Наборы ресурсов не установлены
                 </div>
               ) : (
@@ -1029,7 +1029,7 @@ export function InstanceDetailPage() {
               </div>
 
               {(overviewShadersQuery.data ?? []).length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-white/[0.08] bg-black/25 py-5 text-center text-xs text-zinc-500">
+                <div className="py-5 text-center text-xs text-zinc-500">
                   Шейдеры не установлены
                 </div>
               ) : (
@@ -1687,7 +1687,7 @@ export function InstanceDetailPage() {
             />
           </div>
 
-          <div className="md:col-span-2 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col gap-3">
+          <div className="md:col-span-2 obsidian-panel rounded-2xl p-4 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="text-xs font-mono text-zinc-300">
                 {selectedConfig || "Выберите файл слева"}

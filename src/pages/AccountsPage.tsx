@@ -863,7 +863,7 @@ export function AccountsPage() {
                 </div>
 
                 {savedSkins.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-white/10 py-10 text-center text-xs text-zinc-500">
+                  <div className="py-10 text-center text-xs text-zinc-500">
                     Библиотека пуста — добавьте PNG-скин или введите любой ник Minecraft выше.
                   </div>
                 ) : (
@@ -871,7 +871,7 @@ export function AccountsPage() {
                     {savedSkins.map((skin) => (
                       <div
                         key={skin.id}
-                        className="rounded-2xl border border-white/[0.08] bg-white/[0.025] p-3 flex flex-col items-center gap-2.5 group hover:border-white/20 transition"
+                        className="rounded-2xl p-3 flex flex-col items-center gap-2.5 group hover:bg-white/[0.04] transition"
                       >
                         <PlayerHeadAvatar
                           skinUrl={skin.dataUrl}

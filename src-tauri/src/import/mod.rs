@@ -127,10 +127,148 @@ fn scan_mmc_style(root: &Path, launcher_name: &str, out: &mut Vec<DetectedExtern
     }
 }
 
+fn infer_loader_from_mods(game_dir: &Path) -> Option<String> {
+    let mods_dir = game_dir.join("mods");
+    let entries = fs::read_dir(mods_dir).ok()?;
+    let mut neoforge = 0usize;
+    let mut forge = 0usize;
+    let mut fabric = 0usize;
+    let mut quilt = 0usize;
+    let mut checked = 0usize;
+
+    for entry in entries.flatten() {
+        if checked >= 20 {
+            break;
+        }
+        let p = entry.path();
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if !p.is_file() || !(name.ends_with(".jar") || name.ends_with(".jar.disabled")) {
+            continue;
+        }
+        let Ok(file) = File::open(&p) else {
+            continue;
+        };
+        let Ok(mut arc) = ZipArchive::new(file) else {
+            continue;
+        };
+        checked += 1;
+        if arc.by_name("META-INF/neoforge.mods.toml").is_ok() {
+            neoforge += 1;
+        } else if arc.by_name("quilt.mod.json").is_ok() {
+            quilt += 1;
+        } else if arc.by_name("fabric.mod.json").is_ok() {
+            fabric += 1;
+        } else if arc.by_name("META-INF/mods.toml").is_ok() {
+            forge += 1;
+        }
+    }
+
+    let counts = [
+        ("neoforge", neoforge),
+        ("fabric", fabric),
+        ("quilt", quilt),
+        ("forge", forge),
+    ];
+    counts
+        .into_iter()
+        .max_by_key(|(_, c)| *c)
+        .filter(|(_, c)| *c > 0)
+        .map(|(l, _)| l.to_string())
+}
+
+fn extract_mc_version_from_text(text: &str) -> Option<String> {
+    let re = regex::Regex::new(r"\b(1\.\d{1,2}(?:\.\d{1,2})?|2[5-9]\.\d+(?:\.\d+)?)\b").ok()?;
+    re.find(text).map(|m| m.as_str().to_string())
+}
+
+fn load_modrinth_app_db_meta(
+    modrinth_root: &Path,
+) -> std::collections::HashMap<String, (String, String, String, Option<String>)> {
+    use rusqlite::{Connection, OpenFlags};
+    let mut map = std::collections::HashMap::new();
+    let db_path = modrinth_root.join("app.db");
+    if !db_path.is_file() {
+        return map;
+    }
+    let Ok(conn) = Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    ) else {
+        return map;
+    };
+
+    // Modern Modrinth App schema (instances + instance_content_sets)
+    if let Ok(mut stmt) = conn.prepare(
+        "SELECT i.path, i.name, cs.game_version, cs.loader, cs.loader_version
+         FROM instances i
+         LEFT JOIN instance_content_sets cs ON cs.id = i.applied_content_set_id",
+    ) {
+        if let Ok(rows) = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        }) {
+            for r in rows.flatten() {
+                let (path_key, name, gv, loader, lv) = r;
+                map.insert(
+                    path_key.to_lowercase(),
+                    (
+                        name.unwrap_or_else(|| path_key.clone()),
+                        gv.unwrap_or_default(),
+                        loader.unwrap_or_default().to_lowercase(),
+                        lv,
+                    ),
+                );
+            }
+        }
+    }
+
+    // Legacy Modrinth App SQLite schema (profiles table)
+    if map.is_empty() {
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT path, name, game_version, mod_loader, mod_loader_version FROM profiles",
+        ) {
+            if let Ok(rows) = stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            }) {
+                for r in rows.flatten() {
+                    let (path_key, name, gv, loader, lv) = r;
+                    map.insert(
+                        path_key.to_lowercase(),
+                        (
+                            name.unwrap_or_else(|| path_key.clone()),
+                            gv.unwrap_or_default(),
+                            loader.unwrap_or_default().to_lowercase(),
+                            lv,
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    map
+}
+
 fn scan_modrinth_app(root: &Path, out: &mut Vec<DetectedExternalInstance>) {
     let Ok(entries) = fs::read_dir(root) else {
         return;
     };
+    let db_meta = root
+        .parent()
+        .map(load_modrinth_app_db_meta)
+        .unwrap_or_default();
+
     for entry in entries.flatten() {
         let p = entry.path();
         if !p.is_dir() {
@@ -138,11 +276,22 @@ fn scan_modrinth_app(root: &Path, out: &mut Vec<DetectedExternalInstance>) {
         }
         let fallback = entry.file_name().to_string_lossy().to_string();
         let mut name = fallback.clone();
-        let mut mc = "1.21.4".to_string();
-        let mut loader = "vanilla".to_string();
+        let mut mc = String::new();
+        let mut loader = String::new();
         let mut loader_ver = None;
 
-        if let Ok(raw) = fs::read_to_string(p.join("profile.json")) {
+        if let Some((db_name, db_mc, db_loader, db_lv)) = db_meta.get(&fallback.to_lowercase()) {
+            if !db_name.is_empty() {
+                name = db_name.clone();
+            }
+            if !db_mc.is_empty() {
+                mc = db_mc.clone();
+            }
+            if !db_loader.is_empty() {
+                loader = db_loader.clone();
+            }
+            loader_ver = db_lv.clone();
+        } else if let Ok(raw) = fs::read_to_string(p.join("profile.json")) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&raw) {
                 if let Some(n) = v
                     .get("metadata")
@@ -178,6 +327,20 @@ fn scan_modrinth_app(root: &Path, out: &mut Vec<DetectedExternalInstance>) {
                 }
             }
         }
+
+        if loader.is_empty() || loader == "vanilla" {
+            if let Some(inferred) = infer_loader_from_mods(&p) {
+                loader = inferred;
+            } else if loader.is_empty() {
+                loader = "vanilla".to_string();
+            }
+        }
+        if mc.is_empty() {
+            mc = extract_mc_version_from_text(&name)
+                .or_else(|| extract_mc_version_from_text(&fallback))
+                .unwrap_or_else(|| "1.21.4".to_string());
+        }
+
         out.push(DetectedExternalInstance {
             launcher_name: "Modrinth App".to_string(),
             name,
