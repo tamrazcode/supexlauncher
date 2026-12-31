@@ -349,7 +349,8 @@ fn create_windows_shortcuts_and_registry(
         uninstall_ps1.to_string_lossy()
     );
     let uninstall_cmd_esc = uninstall_cmd.replace('\'', "''");
-    let quiet_cmd_esc = format!("{} -Quiet", uninstall_cmd_esc).replace('\'', "''");
+    let quiet_cmd_esc = format!("{} -Quiet", uninstall_cmd_esc);
+    let version_esc = version.replace('\'', "''");
     let size_kb = fs::metadata(exe_path).map(|m| m.len() / 1024).unwrap_or(20480);
 
     // Register in HKCU Uninstall for Windows Settings -> Installed Apps & Control Panel
@@ -367,7 +368,7 @@ fn create_windows_shortcuts_and_registry(
          Set-ItemProperty -Path $k -Name 'NoRepair' -Type DWord -Value 1; \
          Set-ItemProperty -Path $k -Name 'EstimatedSize' -Type DWord -Value {}; \
          Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue;",
-        version, dir_s, icon_s, uninstall_cmd_esc, quiet_cmd_esc, size_kb
+        version_esc, dir_s, icon_s, uninstall_cmd_esc, quiet_cmd_esc, size_kb
     ));
 
     let _ = Command::new("powershell")

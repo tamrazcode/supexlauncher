@@ -182,18 +182,24 @@ pub fn load_local_image_data_url(path: String) -> AppResult<Option<String>> {
     if !p.is_file() {
         return Ok(None);
     }
-    let bytes = std::fs::read(p)?;
-    let mime = match p
+    let ext = p
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_lowercase())
-        .as_deref()
-    {
+        .map(|s| s.to_lowercase());
+    let mime = match ext.as_deref() {
+        Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
         Some("webp") => "image/webp",
         Some("gif") => "image/gif",
-        _ => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("bmp") => "image/bmp",
+        _ => return Err(AppError::Security("Only image files are allowed".into())),
     };
+    const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+    if std::fs::metadata(p)?.len() > MAX_IMAGE_BYTES {
+        return Err(AppError::Validation("Image file is too large (max 25 MB)".into()));
+    }
+    let bytes = std::fs::read(p)?;
     Ok(Some(format!("data:{};base64,{}", mime, BASE64.encode(bytes))))
 }
 
@@ -221,25 +227,30 @@ pub fn open_path_in_explorer(path: String) -> AppResult<()> {
 #[tauri::command]
 pub fn open_external_url(url: String) -> AppResult<()> {
     let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| AppError::Security("Invalid external URL".into()))?;
+    if !matches!(parsed.scheme(), "https" | "http") {
         return Err(AppError::Security("Only http/https URLs are allowed".into()));
     }
+    let safe_url = parsed.as_str();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        Command::new("cmd")
-            .args(["/C", "start", "", trimmed])
+        // Use rundll32 url.dll,FileProtocolHandler instead of `cmd /C start` to avoid
+        // shell metacharacter injection (&, |, ^, %) in query strings and untrusted URLs.
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", safe_url])
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()?;
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open").arg(trimmed).spawn()?;
+        Command::new("open").arg(safe_url).spawn()?;
     }
     #[cfg(target_os = "linux")]
     {
-        Command::new("xdg-open").arg(trimmed).spawn()?;
+        Command::new("xdg-open").arg(safe_url).spawn()?;
     }
     Ok(())
 }

@@ -701,46 +701,58 @@ pub async fn resolve_launch_credentials(
             let mut uuid = account.uuid.clone();
 
             if expired {
-                let refresh_state = load_refresh_state(db, &account.id);
-                if refresh_state.reauth_required {
-                    return Err(AppError::Validation(
-                        refresh_state.last_error.unwrap_or_else(|| {
-                            "Сессия Microsoft истекла — войдите в аккаунт заново.".into()
-                        }),
-                    ));
+                let _guard = refresh_guard().lock().await;
+                // Re-read tokens after acquiring lock in case a background refresh just rotated them.
+                if let Some(latest_tokens) = secrets::load_tokens(&account.id)? {
+                    tokens = latest_tokens;
                 }
-                let refresh = match tokens.refresh_token.as_deref() {
-                    Some(refresh) => refresh,
-                    None => {
-                        let err = AppError::Validation(
-                            "Токен Microsoft истёк. Пожалуйста, выполните вход заново.".into(),
-                        );
-                        persist_refresh_failure(db, account, &err, tokens.expires_at);
-                        return Err(err);
+                let now_locked = Utc::now().timestamp();
+                let still_expired = tokens
+                    .expires_at
+                    .map(|exp| now_locked >= exp - 300)
+                    .unwrap_or(true);
+                if still_expired {
+                    let refresh_state = load_refresh_state(db, &account.id);
+                    if refresh_state.reauth_required {
+                        return Err(AppError::Validation(
+                            refresh_state.last_error.unwrap_or_else(|| {
+                                "Сессия Microsoft истекла — войдите в аккаунт заново.".into()
+                            }),
+                        ));
                     }
-                };
-                let refreshed = match microsoft::refresh_microsoft_session(
-                    downloader.client(),
-                    refresh,
-                )
-                .await
-                {
-                    Ok(refreshed) => refreshed,
-                    Err(err) => {
-                        persist_refresh_failure(db, account, &err, tokens.expires_at);
-                        return Err(err);
-                    }
-                };
-                let updated = upsert_microsoft_account(db, &refreshed)?;
-                mark_microsoft_session_valid(
-                    db,
-                    &updated.id,
-                    &updated.username,
-                    refreshed.tokens.expires_at,
-                );
-                username = updated.username;
-                uuid = updated.uuid;
-                tokens = refreshed.tokens;
+                    let refresh = match tokens.refresh_token.as_deref() {
+                        Some(refresh) => refresh,
+                        None => {
+                            let err = AppError::Validation(
+                                "Токен Microsoft истёк. Пожалуйста, выполните вход заново.".into(),
+                            );
+                            persist_refresh_failure(db, account, &err, tokens.expires_at);
+                            return Err(err);
+                        }
+                    };
+                    let refreshed = match microsoft::refresh_microsoft_session(
+                        downloader.client(),
+                        refresh,
+                    )
+                    .await
+                    {
+                        Ok(refreshed) => refreshed,
+                        Err(err) => {
+                            persist_refresh_failure(db, account, &err, tokens.expires_at);
+                            return Err(err);
+                        }
+                    };
+                    let updated = upsert_microsoft_account(db, &refreshed)?;
+                    mark_microsoft_session_valid(
+                        db,
+                        &updated.id,
+                        &updated.username,
+                        refreshed.tokens.expires_at,
+                    );
+                    username = updated.username;
+                    uuid = updated.uuid;
+                    tokens = refreshed.tokens;
+                }
             }
 
             Ok(LaunchAuth {
@@ -797,50 +809,57 @@ pub async fn get_valid_microsoft_token(
     })?;
     let now = Utc::now().timestamp();
     if tokens.expires_at.map(|exp| now >= exp - 300).unwrap_or(true) {
-        let refresh_state = load_refresh_state(db, account_id);
-        if refresh_state.reauth_required {
-            return Err(AppError::Validation(
-                refresh_state.last_error.unwrap_or_else(|| {
-                    "Сессия Microsoft истекла — войдите в аккаунт заново.".into()
-                }),
-            ));
+        let _guard = refresh_guard().lock().await;
+        if let Some(latest_tokens) = secrets::load_tokens(account_id)? {
+            tokens = latest_tokens;
         }
-        if let Some(next_retry) = refresh_state.next_retry_at {
-            if now < next_retry {
-                return Err(AppError::Other(
+        let now_locked = Utc::now().timestamp();
+        if tokens.expires_at.map(|exp| now_locked >= exp - 300).unwrap_or(true) {
+            let refresh_state = load_refresh_state(db, account_id);
+            if refresh_state.reauth_required {
+                return Err(AppError::Validation(
                     refresh_state.last_error.unwrap_or_else(|| {
-                        "Не удалось обновить токен Microsoft. Повторим позже.".into()
+                        "Сессия Microsoft истекла — войдите в аккаунт заново.".into()
                     }),
                 ));
             }
+            if let Some(next_retry) = refresh_state.next_retry_at {
+                if now_locked < next_retry {
+                    return Err(AppError::Other(
+                        refresh_state.last_error.unwrap_or_else(|| {
+                            "Не удалось обновить токен Microsoft. Повторим позже.".into()
+                        }),
+                    ));
+                }
+            }
+            let refresh = match tokens.refresh_token.as_deref() {
+                Some(refresh) => refresh,
+                None => {
+                    let err = AppError::Validation("Токен Microsoft истёк. Войдите заново.".into());
+                    if let Ok(Some(account)) = get_account(db, account_id) {
+                        persist_refresh_failure(db, &account, &err, tokens.expires_at);
+                    }
+                    return Err(err);
+                }
+            };
+            let refreshed = match microsoft::refresh_microsoft_session(client, refresh).await {
+                Ok(refreshed) => refreshed,
+                Err(err) => {
+                    if let Ok(Some(account)) = get_account(db, account_id) {
+                        persist_refresh_failure(db, &account, &err, tokens.expires_at);
+                    }
+                    return Err(err);
+                }
+            };
+            let updated = upsert_microsoft_account(db, &refreshed)?;
+            mark_microsoft_session_valid(
+                db,
+                &updated.id,
+                &updated.username,
+                refreshed.tokens.expires_at,
+            );
+            tokens = refreshed.tokens;
         }
-        let refresh = match tokens.refresh_token.as_deref() {
-            Some(refresh) => refresh,
-            None => {
-                let err = AppError::Validation("Токен Microsoft истёк. Войдите заново.".into());
-                if let Ok(Some(account)) = get_account(db, account_id) {
-                    persist_refresh_failure(db, &account, &err, tokens.expires_at);
-                }
-                return Err(err);
-            }
-        };
-        let refreshed = match microsoft::refresh_microsoft_session(client, refresh).await {
-            Ok(refreshed) => refreshed,
-            Err(err) => {
-                if let Ok(Some(account)) = get_account(db, account_id) {
-                    persist_refresh_failure(db, &account, &err, tokens.expires_at);
-                }
-                return Err(err);
-            }
-        };
-        let updated = upsert_microsoft_account(db, &refreshed)?;
-        mark_microsoft_session_valid(
-            db,
-            &updated.id,
-            &updated.username,
-            refreshed.tokens.expires_at,
-        );
-        tokens = refreshed.tokens;
     }
     Ok(tokens.access_token)
 }

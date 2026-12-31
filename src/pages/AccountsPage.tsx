@@ -210,7 +210,10 @@ export function AccountsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => api.deleteAccount(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["accounts"] }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["auth-statuses"] });
+    },
     onError: (e) => showToast("error", formatError(e)),
   });
 

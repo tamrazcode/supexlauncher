@@ -57,7 +57,7 @@ function formatDownloads(n: number): string {
   return String(n);
 }
 
-function formatRelativeDate(iso: string | null): string {
+function formatRelativeDate(iso: string | null, locale?: string): string {
   if (!iso) return "";
   const diffMs = Date.now() - new Date(iso).getTime();
   if (Number.isNaN(diffMs) || diffMs < 0) return "";
@@ -67,7 +67,7 @@ function formatRelativeDate(iso: string | null): string {
   if (days < 30) return `${days} дн. назад`;
   const months = Math.floor(days / 30);
   if (months < 12) return `${months} мес. назад`;
-  return new Date(iso).toLocaleDateString("ru-RU");
+  return new Date(iso).toLocaleDateString(locale || undefined);
 }
 
 export function MarketplacePage() {
@@ -243,6 +243,7 @@ export function MarketplacePage() {
               type="button"
               onClick={() => {
                 setSource(src);
+                setSelectedCategories([]);
                 setPage(1);
               }}
               className={`px-3.5 py-1 rounded-full text-xs font-semibold capitalize transition cursor-pointer ${

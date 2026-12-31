@@ -192,7 +192,9 @@ pub fn list_screenshots(instance_dir: &Path) -> AppResult<Vec<ScreenshotInfo>> {
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0);
-        let bytes = fs::read(&p)?;
+        let Ok(bytes) = fs::read(&p) else {
+            continue;
+        };
         out.push(ScreenshotInfo {
             file_name: name,
             path: p.to_string_lossy().to_string(),
@@ -320,6 +322,44 @@ async fn read_varint<R: tokio::io::AsyncRead + Unpin>(reader: &mut R) -> AppResu
     }
 }
 
+fn strip_mc_formatting(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '§' {
+            let _ = chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    out.trim().to_string()
+}
+
+fn extract_motd_text(val: &serde_json::Value) -> String {
+    fn collect(v: &serde_json::Value, buf: &mut String) {
+        match v {
+            serde_json::Value::String(s) => buf.push_str(s),
+            serde_json::Value::Array(arr) => {
+                for item in arr {
+                    collect(item, buf);
+                }
+            }
+            serde_json::Value::Object(map) => {
+                if let Some(serde_json::Value::String(t)) = map.get("text") {
+                    buf.push_str(t);
+                }
+                if let Some(extra) = map.get("extra") {
+                    collect(extra, buf);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut raw = String::new();
+    collect(val, &mut raw);
+    strip_mc_formatting(&raw)
+}
+
 /// Performs an async Minecraft Server List Ping (SLP) against `host[:port]` (default port 25565).
 pub async fn ping_minecraft_server(address: &str) -> ServerPingResult {
     let trimmed = address.trim();
@@ -384,15 +424,11 @@ pub async fn ping_minecraft_server(address: &str) -> ServerPingResult {
     let latency_ms = start.elapsed().as_millis() as u64;
     match read_res {
         Ok(Ok(val)) => {
-            let motd = match val.get("description") {
-                Some(serde_json::Value::String(s)) => s.clone(),
-                Some(obj) => obj
-                    .get("text")
-                    .and_then(|t| t.as_str())
-                    .unwrap_or("Minecraft Server")
-                    .to_string(),
-                None => "Minecraft Server".to_string(),
-            };
+            let motd = val
+                .get("description")
+                .map(extract_motd_text)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "Minecraft Server".to_string());
             ServerPingResult {
                 address: trimmed.to_string(),
                 online: true,

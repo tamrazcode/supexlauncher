@@ -471,6 +471,22 @@ pub fn run_garbage_collector(paths: &LauncherPaths) -> AppResult<GcReport> {
                     }
                 }
             }
+            // Also preserve world datapacks stored via CAS
+            let saves_dir = inst_path.join("saves");
+            if let Ok(worlds) = fs::read_dir(saves_dir) {
+                for world in worlds.flatten() {
+                    let dp_dir = world.path().join("datapacks");
+                    if let Ok(files) = fs::read_dir(dp_dir) {
+                        for f in files.flatten() {
+                            if f.path().is_file() {
+                                if let Ok(h) = compute_file_sha1(&f.path()) {
+                                    active_hashes.insert(h);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

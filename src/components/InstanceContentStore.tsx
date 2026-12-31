@@ -258,6 +258,7 @@ export function InstanceContentStore({
               type="button"
               onClick={() => {
                 setSource(src);
+                setSelectedCategories([]);
                 setPage(1);
               }}
               className={`px-3 py-1 rounded-full text-xs font-semibold capitalize transition cursor-pointer ${
@@ -390,11 +391,11 @@ export function InstanceContentStore({
             <span>
               Найдено:{" "}
               <strong className="font-mono text-zinc-200">
-                {totalHits.toLocaleString("ru-RU")}
+                {totalHits.toLocaleString()}
               </strong>
             </span>
             <span className="font-mono">
-              Страница {page} / {totalPages.toLocaleString("ru-RU")}
+              Страница {page} / {totalPages.toLocaleString()}
             </span>
           </div>
           <div

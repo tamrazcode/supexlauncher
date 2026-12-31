@@ -47,13 +47,24 @@ export function App() {
       .then((s) => setLocale(normalizeLocale(s.locale)))
       .catch(() => {});
 
+    let cancelled = false;
     let unlistenTask: (() => void) | undefined;
     let unlistenLog: (() => void) | undefined;
     let unlistenStatus: (() => void) | undefined;
     let unlistenAuth: (() => void) | undefined;
 
-    events.onTaskProgress((evt) => upsertTask(evt)).then((u) => (unlistenTask = u));
-    events.onInstanceLog((evt) => appendLog(evt)).then((u) => (unlistenLog = u));
+    events
+      .onTaskProgress((evt) => upsertTask(evt))
+      .then((u) => {
+        if (cancelled) u();
+        else unlistenTask = u;
+      });
+    events
+      .onInstanceLog((evt) => appendLog(evt))
+      .then((u) => {
+        if (cancelled) u();
+        else unlistenLog = u;
+      });
     events
       .onInstanceStatus((evt) => {
         setInstanceStatus(evt);
@@ -61,15 +72,22 @@ export function App() {
           queryClient.invalidateQueries({ queryKey: ["instances"] });
         }
       })
-      .then((u) => (unlistenStatus = u));
+      .then((u) => {
+        if (cancelled) u();
+        else unlistenStatus = u;
+      });
     events
       .onAuthStatus((statuses) => {
         queryClient.setQueryData(["auth-statuses"], statuses);
         queryClient.invalidateQueries({ queryKey: ["accounts"] });
       })
-      .then((u) => (unlistenAuth = u));
+      .then((u) => {
+        if (cancelled) u();
+        else unlistenAuth = u;
+      });
 
     return () => {
+      cancelled = true;
       unlistenTask?.();
       unlistenLog?.();
       unlistenStatus?.();

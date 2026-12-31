@@ -214,7 +214,7 @@ function Invoke-SupexUninstall {
   }
 
   $escapedDir = $InstallDir.Replace("'", "''")
-  $cleanup = "Start-Sleep -Milliseconds 1200; for ($i = 0; $i -lt 15 -and (Test-Path -LiteralPath '$escapedDir'); $i++) { Remove-Item -LiteralPath '$escapedDir' -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 400 }"
+  $cleanup = "Start-Sleep -Milliseconds 1200; for (`$i = 0; `$i -lt 15 -and (Test-Path -LiteralPath '$escapedDir'); `$i++) { Remove-Item -LiteralPath '$escapedDir' -Recurse -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 400 }"
   Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $cleanup | Out-Null
 }
 

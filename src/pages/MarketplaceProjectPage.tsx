@@ -43,7 +43,8 @@ function formatDateRu(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso.slice(0, 10);
-  return d.toLocaleDateString("ru-RU", {
+  const locale = useAppStore.getState().locale || undefined;
+  return d.toLocaleDateString(locale, {
     day: "numeric",
     month: "short",
     year: "numeric",

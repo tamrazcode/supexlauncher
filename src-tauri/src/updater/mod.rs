@@ -181,12 +181,17 @@ pub async fn download_and_install_update(
             "No update binary found for this OS in the latest GitHub Release".into(),
         )
     })?;
-    let file_name = if info.is_direct_binary {
+    let raw_name = if info.is_direct_binary {
         format!("supex-update-{}.exe", info.latest_version)
     } else {
         info.asset_name
             .unwrap_or_else(|| format!("Supex-{}-setup.exe", info.latest_version))
     };
+    let file_name = std::path::Path::new(&raw_name)
+        .file_name()
+        .map(|n| n.to_string_lossy().replace(['/', '\\'], "_"))
+        .filter(|n| !n.is_empty() && n != "." && n != "..")
+        .unwrap_or_else(|| "supex-update.exe".to_string());
     let dest = paths.temp_dir().join(&file_name);
 
     downloader
@@ -221,7 +226,10 @@ pub async fn download_and_install_update(
                        Start-Sleep -Milliseconds 250 \
                      }}; \
                      Start-Sleep -Milliseconds 300; \
-                     Move-Item -Force -Path '{src}' -Destination '{dst}'; \
+                     for ($r = 0; $r -lt 10; $r++) {{ \
+                       try {{ Move-Item -Force -Path '{src}' -Destination '{dst}' -ErrorAction Stop; break }} \
+                       catch {{ Start-Sleep -Milliseconds 400 }} \
+                     }}; \
                      Start-Process -FilePath '{dst}'",
                 );
                 Command::new("powershell")
