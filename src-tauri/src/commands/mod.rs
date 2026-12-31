@@ -658,6 +658,36 @@ pub fn list_instance_resources(
     storage::list_instance_resources(&dir, kind)
 }
 
+/// Resolves a world folder name against the instance's `saves/` directory.
+fn resolve_world_dir(inst: &Instance, world_folder: &str) -> AppResult<std::path::PathBuf> {
+    let folder = world_folder.trim();
+    if folder.is_empty() {
+        return Err(AppError::Validation(
+            "Сначала выберите мир для датапаков".into(),
+        ));
+    }
+    let worlds = worlds::list_worlds(Path::new(&inst.dir_path))?;
+    let world = worlds
+        .into_iter()
+        .find(|w| w.folder_name == folder)
+        .ok_or_else(|| AppError::NotFound(format!("World not found: {}", folder)))?;
+    Ok(std::path::PathBuf::from(world.path))
+}
+
+/// Lists datapacks inside a concrete world (`saves/<world>/datapacks`).
+#[tauri::command]
+pub fn list_world_resources(
+    state: State<'_, AppState>,
+    instance_id: String,
+    world_folder: String,
+    kind: ResourceKind,
+) -> AppResult<Vec<InstalledResource>> {
+    let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
+        .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    let world_dir = resolve_world_dir(&inst, &world_folder)?;
+    storage::list_instance_resources(&world_dir, kind)
+}
+
 #[tauri::command]
 pub fn import_instance_resource(
     state: State<'_, AppState>,
@@ -802,16 +832,23 @@ pub async fn marketplace_install_project(
     project_id: String,
     version_id: Option<String>,
     kind: ResourceKind,
+    world_folder: Option<String>,
 ) -> AppResult<Vec<String>> {
     let inst = instances::get_instance(&state.db, &state.paths, &instance_id)?
         .ok_or_else(|| AppError::NotFound("Instance not found".into()))?;
+    // Datapacks live inside a world, not at the instance root.
+    let target_dir = if kind == ResourceKind::Datapack {
+        resolve_world_dir(&inst, world_folder.as_deref().unwrap_or(""))?
+    } else {
+        std::path::PathBuf::from(&inst.dir_path)
+    };
     let cb: ProgressCallback = Arc::new(move |evt: TaskProgressEvent| {
         let _ = app.emit("task://progress", evt);
     });
     marketplace::install_modrinth_project(
         &state.downloader,
         &state.paths,
-        Path::new(&inst.dir_path),
+        &target_dir,
         &project_id,
         version_id.as_deref(),
         &inst.mc_version,

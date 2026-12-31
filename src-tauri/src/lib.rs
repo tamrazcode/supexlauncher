@@ -249,6 +249,7 @@ pub fn run() {
             commands::set_onboarding_completed,
             commands::fetch_loader_versions,
             commands::list_instance_resources,
+            commands::list_world_resources,
             commands::import_instance_resource,
             commands::toggle_resource_enabled,
             commands::delete_instance_resource,

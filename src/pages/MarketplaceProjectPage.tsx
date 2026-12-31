@@ -30,7 +30,7 @@ import { useAppStore } from "../stores/appStore";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { RichMarkdown } from "../components/RichMarkdown";
 import { ScreenshotLightbox } from "../components/ScreenshotLightbox";
-import { findInstalledResource } from "../lib/marketplaceMatch";
+import { findAllInstalledResources } from "../lib/marketplaceMatch";
 import type { ResourceKind } from "../lib/types";
 
 function formatShortNumber(n: number): string {
@@ -90,6 +90,8 @@ export function MarketplaceProjectPage() {
   const removeToast = useAppStore((s) => s.removeToast);
   const targetInstanceId = useAppStore((s) => s.marketplaceTargetInstanceId);
   const setTargetInstanceId = useAppStore((s) => s.setMarketplaceTargetInstanceId);
+  const targetWorld = useAppStore((s) => s.marketplaceTargetWorld);
+  const setTargetWorld = useAppStore((s) => s.setMarketplaceTargetWorld);
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<"description" | "gallery" | "versions">("description");
@@ -142,36 +144,93 @@ export function MarketplaceProjectPage() {
     if (pt === "datapack") return "datapack";
     return "mod";
   }, [details?.projectType, selected?.projectType]);
+  const isDatapack = !isModpack && resourceKind === "datapack";
+
+  const worldsQuery = useQuery({
+    queryKey: ["instance-worlds", targetInstance?.id],
+    queryFn: () =>
+      targetInstance ? api.listInstanceWorlds(targetInstance.id) : [],
+    enabled: Boolean(targetInstance && isDatapack),
+  });
+  const worldOptions = worldsQuery.data ?? [];
+  const activeWorld = worldOptions.some((w) => w.folderName === targetWorld)
+    ? targetWorld
+    : worldOptions[0]?.folderName ?? "";
 
   const installedResourcesQuery = useQuery({
-    queryKey: ["instance-resources", targetInstance?.id, resourceKind],
-    queryFn: () =>
-      targetInstance
-        ? api.listInstanceResources(targetInstance.id, resourceKind)
-        : [],
-    enabled: Boolean(targetInstance && !isModpack),
+    queryKey: [
+      "instance-resources",
+      targetInstance?.id,
+      resourceKind,
+      isDatapack ? activeWorld : "",
+    ],
+    queryFn: () => {
+      if (!targetInstance) return [];
+      if (isDatapack) {
+        return activeWorld
+          ? api.listWorldResources(targetInstance.id, activeWorld, "datapack")
+          : [];
+      }
+      return api.listInstanceResources(targetInstance.id, resourceKind);
+    },
+    enabled: Boolean(
+      targetInstance && !isModpack && (!isDatapack || activeWorld)
+    ),
   });
 
-  const installedMatch = useMemo(() => {
-    if (!details || isModpack) return undefined;
-    return findInstalledResource(installedResourcesQuery.data ?? [], {
+  const installedMatches = useMemo(() => {
+    if (!details || isModpack) return [];
+    return findAllInstalledResources(installedResourcesQuery.data ?? [], {
       slug: details.slug,
       title: details.title,
     });
   }, [details, isModpack, installedResourcesQuery.data]);
+  const installedMatch = installedMatches[0];
+
+  // Which row in the Modrinth version list is actually installed in the target instance.
+  const installedVersionIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (installedMatches.length === 0) return ids;
+    for (const installed of installedMatches) {
+      const installedSha = installed.sha1?.toLowerCase() ?? "";
+      const installedFile = installed.fileName.toLowerCase();
+      const installedVersion = (installed.version ?? "").toLowerCase();
+      const match = (versionsQuery.data ?? []).find((ver) => {
+        if (installedSha && ver.sha1 && ver.sha1.toLowerCase() === installedSha) {
+          return true;
+        }
+        if (ver.fileName.toLowerCase() === installedFile) return true;
+        return Boolean(
+          installedVersion &&
+            ver.versionNumber.toLowerCase() === installedVersion
+        );
+      });
+      if (match) ids.add(match.id);
+    }
+    return ids;
+  }, [installedMatches, versionsQuery.data]);
 
   const handleDeleteInstalled = async () => {
-    if (!installedMatch || !targetInstance || !details) return;
+    if (installedMatches.length === 0 || !targetInstance || !details) return;
     setDeletingInstalled(true);
     try {
-      await api.deleteInstanceResource(installedMatch.path);
+      for (const installed of installedMatches) {
+        await api.deleteInstanceResource(installed.path).catch(() => {});
+      }
       await queryClient.invalidateQueries({
         queryKey: ["instance-resources", targetInstance.id],
       });
+      if (isDatapack) {
+        await queryClient.invalidateQueries({
+          queryKey: ["instance-worlds", targetInstance.id],
+        });
+      }
       pushToast({
         type: "info",
         title: `Удалено: ${details.title}`,
-        description: `Инстанс «${targetInstance.name}»`,
+        description: isDatapack
+          ? `Мир «${activeWorld}» • инстанс «${targetInstance.name}»`
+          : `Инстанс «${targetInstance.name}»`,
       });
     } catch (e) {
       pushToast({
@@ -198,13 +257,24 @@ export function MarketplaceProjectPage() {
 
   const handleInstall = async (versionId: string | null) => {
     if (!details) return;
+    if (isDatapack && !activeWorld) {
+      pushToast({
+        type: "warning",
+        title: "Выберите мир",
+        description:
+          "Датапаки ставятся в папку конкретного мира. Сначала создайте мир в инстансе.",
+      });
+      return;
+    }
     setInstallingVersionId(versionId ?? "latest");
     const toastId = pushToast({
       type: "progress",
       title: `Установка «${details.title}»...`,
       description: isModpack
         ? "Создание нового инстанса и скачивание сборки"
-        : `Инстанс: ${targetInstance?.name ?? "—"}`,
+        : isDatapack
+          ? `Мир «${activeWorld}» • инстанс «${targetInstance?.name ?? "—"}»`
+          : `Инстанс: ${targetInstance?.name ?? "—"}`,
     });
 
     try {
@@ -237,20 +307,39 @@ export function MarketplaceProjectPage() {
           });
           return;
         }
-        const installed = await api.marketplaceInstallProject(
+        const installedFiles = await api.marketplaceInstallProject(
           targetInstance.id,
           details.id,
           versionId,
-          resourceKind
+          resourceKind,
+          isDatapack ? activeWorld : null
         );
+        // Switching versions: remove the old file so two versions of one mod
+        // do not end up in the same folder.
+        for (const installed of installedMatches) {
+          const replacedByNewFile = installedFiles.some(
+            (name) =>
+              name.toLowerCase() === installed.fileName.toLowerCase()
+          );
+          if (!replacedByNewFile) {
+            await api.deleteInstanceResource(installed.path).catch(() => {});
+          }
+        }
         removeToast(toastId);
         await queryClient.invalidateQueries({
           queryKey: ["instance-resources", targetInstance.id],
         });
+        if (isDatapack) {
+          await queryClient.invalidateQueries({
+            queryKey: ["instance-worlds", targetInstance.id],
+          });
+        }
         pushToast({
           type: "success",
           title: `Установлено: ${details.title}`,
-          description: `Файлов: ${installed.length} • Инстанс «${targetInstance.name}»`,
+          description: isDatapack
+            ? `Файлов: ${installedFiles.length} • Мир «${activeWorld}» • Инстанс «${targetInstance.name}»`
+            : `Файлов: ${installedFiles.length} • Инстанс «${targetInstance.name}»`,
         });
       }
     } catch (e) {
@@ -322,6 +411,27 @@ export function MarketplaceProjectPage() {
               className="w-60"
             />
           </div>
+        )}
+        {isDatapack && (
+          worldsQuery.isLoading ? null : worldOptions.length === 0 ? (
+            <span className="text-xs text-amber-300">
+              В инстансе нет миров — создайте мир, чтобы ставить датапаки
+            </span>
+          ) : (
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-zinc-400">Мир:</span>
+              <CustomSelect
+                value={activeWorld}
+                onChange={setTargetWorld}
+                options={worldOptions.map((w) => ({
+                  value: w.folderName,
+                  label: w.folderName,
+                  sublabel: `${w.datapacks.length} датапаков`,
+                }))}
+                className="w-56"
+              />
+            </div>
+          )
         )}
       </div>
 
@@ -606,19 +716,35 @@ export function MarketplaceProjectPage() {
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={installingVersionId !== null}
-                          onClick={() => handleInstall(ver.id)}
-                          className="btn-luminous px-4 py-1.5 text-xs shrink-0"
-                        >
-                          {installingVersionId === ver.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5" />
-                          )}
-                          Установить
-                        </button>
+                        {(() => {
+                          const isCurrent = installedVersionIds.has(ver.id);
+                          const alreadyInstalled = Boolean(installedMatch);
+                          return (
+                            <button
+                              type="button"
+                              disabled={isCurrent || installingVersionId !== null}
+                              onClick={() => handleInstall(ver.id)}
+                              className={
+                                isCurrent
+                                  ? "inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-zinc-700/50 border border-white/10 text-zinc-400 text-xs font-semibold shrink-0 cursor-not-allowed"
+                                  : "btn-luminous px-4 py-1.5 text-xs shrink-0"
+                              }
+                            >
+                              {isCurrent ? (
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                              ) : installingVersionId === ver.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Download className="w-3.5 h-3.5" />
+                              )}
+                              {isCurrent
+                                ? "Установлено"
+                                : alreadyInstalled
+                                  ? "Переустановить"
+                                  : "Установить"}
+                            </button>
+                          );
+                        })()}
                       </div>
                     ))
                   )}

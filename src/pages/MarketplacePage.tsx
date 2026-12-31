@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronLeft,
   ChevronRight,
@@ -25,6 +25,11 @@ import {
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
 import { CustomSelect } from "../components/ui/CustomSelect";
+import { Pagination } from "../components/Pagination";
+import { GameVersionPicker } from "../components/GameVersionPicker";
+import { SORT_OPTIONS } from "../lib/modrinthCategories";
+
+const PAGE_SIZE = 24;
 
 const MODPACK_LOADERS = [
   { id: "fabric", label: "Fabric" },
@@ -44,18 +49,6 @@ const MODRINTH_CATEGORIES = [
   { id: "optimization", label: "Оптимизация", icon: Zap },
   { id: "quests", label: "Квесты", icon: ScrollText },
   { id: "technology", label: "Технологии", icon: Cpu },
-];
-
-const MC_VERSION_PRESETS = [
-  "",
-  "1.21.4",
-  "1.21.1",
-  "1.20.4",
-  "1.20.1",
-  "1.19.2",
-  "1.18.2",
-  "1.16.5",
-  "1.12.2",
 ];
 
 function formatDownloads(n: number): string {
@@ -92,8 +85,13 @@ export function MarketplacePage() {
   const [selectedMcVersion, setSelectedMcVersion] = useState<string>("");
   const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const topRef = useRef<HTMLDivElement>(null);
 
-  // Featured auto-playing slider state
+  const goToPage = (p: number) => {
+    setPage(p);
+    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
   const [slideIdx, setSlideIdx] = useState(0);
   const [sliderPaused, setSliderPaused] = useState(false);
 
@@ -136,6 +134,7 @@ export function MarketplacePage() {
       selectedLoader,
       selectedMcVersion,
       selectedCategories.join(","),
+      page,
     ],
     queryFn: () =>
       api.marketplaceSearch({
@@ -146,16 +145,22 @@ export function MarketplacePage() {
         loader: selectedLoader || null,
         categories: selectedCategories.length > 0 ? selectedCategories : null,
         sort,
-        limit: 24,
+        offset: (page - 1) * PAGE_SIZE,
+        limit: PAGE_SIZE,
         curseforgeApiKey: source === "curseforge" ? cfApiKey : null,
       }),
+    placeholderData: keepPreviousData,
     enabled: source === "modrinth" || Boolean(cfApiKey.trim()),
   });
+
+  const totalHits = searchQuery.data?.totalHits ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalHits / PAGE_SIZE));
 
   const toggleCategory = (catId: string) => {
     setSelectedCategories((prev) =>
       prev.includes(catId) ? prev.filter((c) => c !== catId) : [...prev, catId]
     );
+    setPage(1);
   };
 
   const resetFilters = () => {
@@ -164,6 +169,7 @@ export function MarketplacePage() {
     setSelectedCategories([]);
     setQuery("");
     setSubmittedQuery("");
+    setPage(1);
   };
 
   const hasActiveFilters = Boolean(
@@ -217,7 +223,7 @@ export function MarketplacePage() {
   const activeSlide = featuredSlides[slideIdx % Math.max(1, featuredSlides.length)];
 
   return (
-    <div className="space-y-6">
+    <div ref={topRef} className="space-y-6 scroll-mt-4">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -235,7 +241,10 @@ export function MarketplacePage() {
             <button
               key={src}
               type="button"
-              onClick={() => setSource(src)}
+              onClick={() => {
+                setSource(src);
+                setPage(1);
+              }}
               className={`px-3.5 py-1 rounded-full text-xs font-semibold capitalize transition cursor-pointer ${
                 source === src
                   ? "text-zinc-950"
@@ -413,6 +422,7 @@ export function MarketplacePage() {
             onSubmit={(e) => {
               e.preventDefault();
               setSubmittedQuery(query.trim());
+              setPage(1);
             }}
             className="flex flex-wrap items-center gap-2.5"
           >
@@ -428,14 +438,12 @@ export function MarketplacePage() {
 
             <CustomSelect
               value={sort}
-              onChange={setSort}
-              options={[
-                { value: "downloads", label: "По загрузкам" },
-                { value: "relevance", label: "По популярности" },
-                { value: "updated", label: "Недавно обновлённые" },
-                { value: "newest", label: "Новые" },
-              ]}
-              className="w-52"
+              onChange={(value) => {
+                setSort(value);
+                setPage(1);
+              }}
+              options={SORT_OPTIONS}
+              className="w-56"
             />
 
             <button type="submit" className="btn-luminous px-5 py-2.5 text-xs">
@@ -472,7 +480,23 @@ export function MarketplacePage() {
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <>
+              <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
+                <span>
+                  Найдено сборок:{" "}
+                  <strong className="font-mono text-zinc-200">
+                    {totalHits.toLocaleString("ru-RU")}
+                  </strong>
+                </span>
+                <span className="font-mono">
+                  Страница {page} / {totalPages.toLocaleString("ru-RU")}
+                </span>
+              </div>
+            <div
+              className={`grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 transition-opacity ${
+                searchQuery.isPlaceholderData ? "opacity-50" : ""
+              }`}
+            >
               {(searchQuery.data?.hits ?? []).map((proj) => {
                 const latestVer =
                   proj.versions.length > 0
@@ -597,6 +621,8 @@ export function MarketplacePage() {
                 );
               })}
             </div>
+            <Pagination page={page} totalPages={totalPages} onChange={goToPage} />
+            </>
           )}
         </div>
 
@@ -625,9 +651,10 @@ export function MarketplacePage() {
                   <button
                     key={loader.id}
                     type="button"
-                    onClick={() =>
-                      setSelectedLoader(active ? "" : loader.id)
-                    }
+                    onClick={() => {
+                      setSelectedLoader(active ? "" : loader.id);
+                      setPage(1);
+                    }}
                     className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer text-left ${
                       active
                         ? "accent-active"
@@ -641,27 +668,26 @@ export function MarketplacePage() {
             </div>
           </div>
 
-          {/* Minecraft Version */}
+          {/* Minecraft Version (Modrinth-style chips) */}
           <div className="obsidian-panel rounded-3xl p-4 space-y-3">
             <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-              Версия Minecraft
+              Версия игры
             </div>
-            <CustomSelect
+            <GameVersionPicker
               value={selectedMcVersion}
-              onChange={setSelectedMcVersion}
-              options={MC_VERSION_PRESETS.map((v) => ({
-                value: v,
-                label: v ? `Minecraft ${v}` : "Все версии",
-              }))}
-              className="w-full"
+              onChange={(version) => {
+                setSelectedMcVersion(version);
+                setPage(1);
+              }}
             />
           </div>
 
-          {/* Categories (Modrinth) */}
-          <div className="obsidian-panel rounded-3xl p-4 space-y-3">
-            <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
-              Категории (Modrinth)
-            </div>
+          {/* Categories (Modrinth only) */}
+          {source === "modrinth" && (
+            <div className="obsidian-panel rounded-3xl p-4 space-y-3">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+                Категории
+              </div>
             <div className="grid grid-cols-2 gap-1.5">
               {MODRINTH_CATEGORIES.map((cat) => {
                 const Icon = cat.icon;
@@ -683,7 +709,8 @@ export function MarketplacePage() {
                 );
               })}
             </div>
-          </div>
+            </div>
+          )}
         </aside>
       </div>
     </div>

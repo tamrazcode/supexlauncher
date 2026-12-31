@@ -20,6 +20,7 @@ export type DetailTabId =
   | "mods"
   | "resourcepacks"
   | "shaderpacks"
+  | "datapacks"
   | "worlds"
   | "screenshots"
   | "configs"
@@ -62,6 +63,7 @@ interface AppStore {
   selectedProject: MarketplaceSelection | null;
   marketplacePreset: MarketplacePreset | null;
   marketplaceTargetInstanceId: string;
+  marketplaceTargetWorld: string;
   detailTab: DetailTabId;
   createModalOpen: boolean;
   locale: "ru" | "en";
@@ -76,6 +78,7 @@ interface AppStore {
   openMarketplaceProject: (sel: MarketplaceSelection) => void;
   openMarketplaceForInstance: (instanceId: string, projectType: string) => void;
   setMarketplaceTargetInstanceId: (instanceId: string) => void;
+  setMarketplaceTargetWorld: (world: string) => void;
   clearMarketplacePreset: () => void;
   setDetailTab: (tab: DetailTabId) => void;
   setCreateModalOpen: (open: boolean) => void;
@@ -98,6 +101,7 @@ export const useAppStore = create<AppStore>((set) => ({
   selectedProject: null,
   marketplacePreset: null,
   marketplaceTargetInstanceId: "",
+  marketplaceTargetWorld: "",
   detailTab: "overview",
   createModalOpen: false,
   locale: "ru",
@@ -120,6 +124,8 @@ export const useAppStore = create<AppStore>((set) => ({
     }),
   setMarketplaceTargetInstanceId: (marketplaceTargetInstanceId) =>
     set({ marketplaceTargetInstanceId }),
+  setMarketplaceTargetWorld: (marketplaceTargetWorld) =>
+    set({ marketplaceTargetWorld }),
   clearMarketplacePreset: () => set({ marketplacePreset: null }),
   setDetailTab: (detailTab) => set({ detailTab }),
   setCreateModalOpen: (createModalOpen) => set({ createModalOpen }),

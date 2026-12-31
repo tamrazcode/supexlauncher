@@ -38,6 +38,7 @@ import { RichMarkdown } from "../components/RichMarkdown";
 import { ResourceIcon } from "../components/ResourceIcon";
 import { ScreenshotLightbox } from "../components/ScreenshotLightbox";
 import { InstanceContentStore } from "../components/InstanceContentStore";
+import { Pagination, usePagination } from "../components/Pagination";
 import type {
   CrashAnalysis,
   InstanceLogEvent,
@@ -46,6 +47,7 @@ import type {
 } from "../lib/types";
 
 const EMPTY_LOGS: InstanceLogEvent[] = [];
+const INSTANCE_PAGE_SIZE = 24;
 
 function formatPlaytime(seconds: number): string {
   if (!seconds || seconds < 60) {
@@ -70,6 +72,9 @@ export function InstanceDetailPage() {
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
   const setMarketplaceTargetInstanceId = useAppStore(
     (s) => s.setMarketplaceTargetInstanceId
+  );
+  const setMarketplaceTargetWorld = useAppStore(
+    (s) => s.setMarketplaceTargetWorld
   );
   const statuses = useAppStore((s) => s.statuses);
   const logs = useAppStore((s) =>
@@ -118,6 +123,7 @@ export function InstanceDetailPage() {
   const [worldToDelete, setWorldToDelete] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [storeTabOpen, setStoreTabOpen] = useState<DetailTabId | null>(null);
+  const [datapackWorld, setDatapackWorld] = useState("");
 
   // Diagnostics state
   const [crashAnalysis, setCrashAnalysis] = useState<CrashAnalysis | null>(null);
@@ -163,15 +169,31 @@ export function InstanceDetailPage() {
         ? "resourcepack"
         : detailTab === "shaderpacks"
           ? "shaderpack"
-          : null;
+          : detailTab === "datapacks"
+            ? "datapack"
+            : null;
 
   const resourcesQuery = useQuery({
-    queryKey: ["instance-resources", selectedId, activeResourceKind],
-    queryFn: () =>
-      selectedId && activeResourceKind
-        ? api.listInstanceResources(selectedId, activeResourceKind)
-        : [],
-    enabled: Boolean(selectedId && activeResourceKind),
+    queryKey: [
+      "instance-resources",
+      selectedId,
+      activeResourceKind,
+      activeResourceKind === "datapack" ? datapackWorld : "",
+    ],
+    queryFn: () => {
+      if (!selectedId || !activeResourceKind) return [];
+      if (activeResourceKind === "datapack") {
+        return datapackWorld
+          ? api.listWorldResources(selectedId, datapackWorld, "datapack")
+          : [];
+      }
+      return api.listInstanceResources(selectedId, activeResourceKind);
+    },
+    enabled: Boolean(
+      selectedId &&
+        activeResourceKind &&
+        (activeResourceKind !== "datapack" || datapackWorld)
+    ),
   });
 
   // Overview dashboard queries (share the same cache keys as the detail tabs)
@@ -199,8 +221,26 @@ export function InstanceDetailPage() {
   const worldsQuery = useQuery({
     queryKey: ["instance-worlds", selectedId],
     queryFn: () => (selectedId ? api.listInstanceWorlds(selectedId) : []),
-    enabled: Boolean(selectedId && (detailTab === "worlds" || detailTab === "overview")),
+    enabled: Boolean(
+      selectedId &&
+        (detailTab === "worlds" ||
+          detailTab === "overview" ||
+          detailTab === "datapacks")
+    ),
   });
+
+  // Datapacks target a concrete world; keep a valid world selected.
+  useEffect(() => {
+    if (detailTab !== "datapacks") return;
+    const worlds = worldsQuery.data ?? [];
+    if (worlds.length === 0) {
+      if (datapackWorld) setDatapackWorld("");
+      return;
+    }
+    if (!worlds.some((w) => w.folderName === datapackWorld)) {
+      setDatapackWorld(worlds[0].folderName);
+    }
+  }, [detailTab, worldsQuery.data, datapackWorld]);
 
   const screenshotsQuery = useQuery({
     queryKey: ["instance-screenshots", selectedId],
@@ -252,6 +292,9 @@ export function InstanceDetailPage() {
     const hit = modrinthBySha[res.sha1?.toLowerCase() ?? ""];
     if (hit) {
       setMarketplaceTargetInstanceId(inst.id);
+      if (returnTab === "datapacks") {
+        setMarketplaceTargetWorld(datapackWorld);
+      }
       openMarketplaceProject({
         source: "modrinth",
         projectId: hit.projectId,
@@ -269,6 +312,27 @@ export function InstanceDetailPage() {
     queryFn: () => (selectedId ? api.listInstanceConfigs(selectedId) : []),
     enabled: Boolean(selectedId && detailTab === "configs"),
   });
+
+  const resourcePager = usePagination(
+    resourcesQuery.data ?? [],
+    INSTANCE_PAGE_SIZE,
+    `${selectedId ?? ""}:${activeResourceKind ?? ""}:${datapackWorld}`
+  );
+  const worldsPager = usePagination(
+    worldsQuery.data ?? [],
+    INSTANCE_PAGE_SIZE,
+    `${selectedId ?? ""}:worlds`
+  );
+  const screenshotsPager = usePagination(
+    screenshotsQuery.data ?? [],
+    INSTANCE_PAGE_SIZE,
+    `${selectedId ?? ""}:screenshots`
+  );
+  const configsPager = usePagination(
+    configsQuery.data ?? [],
+    INSTANCE_PAGE_SIZE,
+    `${selectedId ?? ""}:configs`
+  );
 
   const updateMutation = useMutation({
     mutationFn: () => {
@@ -466,6 +530,7 @@ export function InstanceDetailPage() {
     { id: "mods", label: "Моды" },
     { id: "resourcepacks", label: "Ресурспаки" },
     { id: "shaderpacks", label: "Шейдеры" },
+    { id: "datapacks", label: "Датапаки" },
     { id: "worlds", label: "Миры" },
     { id: "screenshots", label: "Скриншоты" },
     { id: "configs", label: "Конфиги" },
@@ -992,14 +1057,63 @@ export function InstanceDetailPage() {
         </div>
       )}
 
-      {/* Mods / Resourcepacks / Shaderpacks (Installed list OR Embedded Store) */}
+      {/* Datapacks live inside a world */}
+      {detailTab === "datapacks" && (
+        <div className="obsidian-panel rounded-2xl px-4 py-3.5">
+          {worldsQuery.isLoading ? (
+            <div className="flex items-center gap-2 text-xs text-zinc-400">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              Загрузка миров…
+            </div>
+          ) : (worldsQuery.data ?? []).length === 0 ? (
+            <div className="space-y-1">
+              <div className="text-xs font-semibold text-zinc-200">
+                Датапаки пока некуда ставить
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Сначала создайте или скопируйте мир: датапаки кладутся в{" "}
+                <code className="font-mono">saves/&lt;мир&gt;/datapacks</code>.
+                Запустите игру один раз, чтобы мир появился в списке.
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-semibold text-zinc-200">
+                Мир:
+              </span>
+              <CustomSelect
+                value={datapackWorld}
+                onChange={setDatapackWorld}
+                options={(worldsQuery.data ?? []).map((w) => ({
+                  value: w.folderName,
+                  label: w.folderName,
+                  sublabel: `${w.datapacks.length} датапаков`,
+                }))}
+                className="w-64"
+              />
+              <span className="text-[11px] text-zinc-500">
+                Файлы попадут в{" "}
+                <code className="font-mono">
+                  saves/{datapackWorld}/datapacks
+                </code>
+              </span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Mods / Resourcepacks / Shaderpacks / Datapacks (installed list OR embedded store) */}
       {activeResourceKind &&
+        (detailTab !== "datapacks" || Boolean(datapackWorld)) &&
         (storeTabOpen === detailTab ? (
           <InstanceContentStore
             instance={inst}
             kind={activeResourceKind}
             installed={resourcesQuery.data ?? []}
             onBackToInstalled={() => setStoreTabOpen(null)}
+            worldFolder={
+              activeResourceKind === "datapack" ? datapackWorld : undefined
+            }
           />
         ) : (
           <div className="space-y-3">
@@ -1051,7 +1165,9 @@ export function InstanceDetailPage() {
                     ? "Установить ресурспаки"
                     : detailTab === "shaderpacks"
                       ? "Установить шейдеры"
-                      : "Установить моды"}
+                      : detailTab === "datapacks"
+                        ? "Установить датапаки"
+                        : "Установить моды"}
                 </button>
               </div>
             </div>
@@ -1072,11 +1188,13 @@ export function InstanceDetailPage() {
                       ? "Установить ресурспаки"
                       : detailTab === "shaderpacks"
                         ? "Установить шейдеры"
-                        : "Установить моды"}
+                        : detailTab === "datapacks"
+                          ? "Установить датапаки"
+                          : "Установить моды"}
                   </button>
                 </div>
               ) : (
-                (resourcesQuery.data ?? []).map((res) => {
+                resourcePager.items.map((res) => {
                   const shaLower = res.sha1?.toLowerCase() ?? "";
                   const mr = modrinthBySha[shaLower];
                   const upd = modUpdatesBySha[shaLower];
@@ -1194,6 +1312,11 @@ export function InstanceDetailPage() {
                 })
               )}
             </div>
+            <Pagination
+              page={resourcePager.page}
+              totalPages={resourcePager.totalPages}
+              onChange={resourcePager.setPage}
+            />
           </div>
         ))}
 
@@ -1205,7 +1328,7 @@ export function InstanceDetailPage() {
               Сохранённых миров пока нет.
             </div>
           ) : (
-            (worldsQuery.data ?? []).map((w) => (
+            worldsPager.items.map((w) => (
               <div
                 key={w.folderName}
                 className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-zinc-800 bg-zinc-900/50"
@@ -1257,12 +1380,17 @@ export function InstanceDetailPage() {
               </div>
             ))
           )}
+          <Pagination
+            page={worldsPager.page}
+            totalPages={worldsPager.totalPages}
+            onChange={worldsPager.setPage}
+          />
         </div>
       )}
 
       {/* Screenshots */}
       {detailTab === "screenshots" && (
-        <div>
+        <div className="space-y-2">
           {(screenshotsQuery.data ?? []).length === 0 ? (
             <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 py-12 text-center text-xs text-zinc-500 flex flex-col items-center gap-2">
               <ImageIcon className="w-6 h-6 text-zinc-600" />
@@ -1270,14 +1398,18 @@ export function InstanceDetailPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {(screenshotsQuery.data ?? []).map((shot, idx) => (
+              {screenshotsPager.items.map((shot, idx) => (
                 <div
                   key={shot.path}
                   className="group obsidian-panel rounded-2xl overflow-hidden hover:border-white/20 transition"
                 >
                   <button
                     type="button"
-                    onClick={() => setLightboxIdx(idx)}
+                    onClick={() =>
+                      setLightboxIdx(
+                        (screenshotsPager.page - 1) * INSTANCE_PAGE_SIZE + idx
+                      )
+                    }
                     className="w-full block overflow-hidden cursor-pointer"
                   >
                     <img
@@ -1302,6 +1434,11 @@ export function InstanceDetailPage() {
               ))}
             </div>
           )}
+          <Pagination
+            page={screenshotsPager.page}
+            totalPages={screenshotsPager.totalPages}
+            onChange={screenshotsPager.setPage}
+          />
         </div>
       )}
 
@@ -1321,33 +1458,40 @@ export function InstanceDetailPage() {
       {/* Configs editor */}
       {detailTab === "configs" && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-1 max-h-[460px] overflow-y-auto">
-            <div className="text-xs font-semibold text-zinc-400 px-2 pb-1">
-              Файлы config/
-            </div>
-            {(configsQuery.data ?? []).length === 0 ? (
-              <div className="text-xs text-zinc-500 px-2 py-4">
-                Конфиги появятся после первого запуска игры с модами.
+          <div className="space-y-2">
+            <div className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-3 space-y-1 max-h-[460px] overflow-y-auto">
+              <div className="text-xs font-semibold text-zinc-400 px-2 pb-1">
+                Файлы config/
               </div>
-            ) : (
-              (configsQuery.data ?? []).map((rel) => (
-                <button
-                  key={rel}
-                  onClick={async () => {
-                    setSelectedConfig(rel);
-                    const content = await api.readInstanceConfig(inst.id, rel);
-                    setConfigContent(content);
-                  }}
-                  className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono truncate cursor-pointer ${
-                    selectedConfig === rel
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "text-zinc-400 hover:bg-zinc-800"
-                  }`}
-                >
-                  {rel}
-                </button>
-              ))
-            )}
+              {(configsQuery.data ?? []).length === 0 ? (
+                <div className="text-xs text-zinc-500 px-2 py-4">
+                  Конфиги появятся после первого запуска игры с модами.
+                </div>
+              ) : (
+                configsPager.items.map((rel) => (
+                  <button
+                    key={rel}
+                    onClick={async () => {
+                      setSelectedConfig(rel);
+                      const content = await api.readInstanceConfig(inst.id, rel);
+                      setConfigContent(content);
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-mono truncate cursor-pointer ${
+                      selectedConfig === rel
+                        ? "bg-emerald-500/15 text-emerald-300"
+                        : "text-zinc-400 hover:bg-zinc-800"
+                    }`}
+                  >
+                    {rel}
+                  </button>
+                ))
+              )}
+            </div>
+            <Pagination
+              page={configsPager.page}
+              totalPages={configsPager.totalPages}
+              onChange={configsPager.setPage}
+            />
           </div>
 
           <div className="md:col-span-2 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-4 flex flex-col gap-3">

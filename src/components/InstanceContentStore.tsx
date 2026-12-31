@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   Check,
@@ -12,14 +12,24 @@ import {
 import { api, formatError } from "../lib/tauri";
 import { useAppStore, type DetailTabId } from "../stores/appStore";
 import { CustomSelect } from "./ui/CustomSelect";
+import { Pagination } from "./Pagination";
 import { findInstalledResource } from "../lib/marketplaceMatch";
+import {
+  getCategoriesForType,
+  groupCategories,
+  SORT_OPTIONS,
+} from "../lib/modrinthCategories";
 import type { InstalledResource, Instance, ResourceKind } from "../lib/types";
+
+const PAGE_SIZE = 24;
 
 interface InstanceContentStoreProps {
   instance: Instance;
   kind: ResourceKind;
   installed: InstalledResource[];
   onBackToInstalled: () => void;
+  /** Required for datapacks: they are installed into a concrete world. */
+  worldFolder?: string;
 }
 
 function kindToProjectType(kind: ResourceKind): string {
@@ -30,12 +40,14 @@ function kindToProjectType(kind: ResourceKind): string {
 }
 
 function kindToTab(kind: ResourceKind): DetailTabId {
+  if (kind === "datapack") return "datapacks";
   if (kind === "resourcepack") return "resourcepacks";
   if (kind === "shaderpack") return "shaderpacks";
   return "mods";
 }
 
 function kindLabel(kind: ResourceKind): string {
+  if (kind === "datapack") return "датапаков";
   if (kind === "resourcepack") return "ресурспаков";
   if (kind === "shaderpack") return "шейдеров";
   return "модов";
@@ -46,10 +58,14 @@ export function InstanceContentStore({
   kind,
   installed,
   onBackToInstalled,
+  worldFolder,
 }: InstanceContentStoreProps) {
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
   const setMarketplaceTargetInstanceId = useAppStore(
     (s) => s.setMarketplaceTargetInstanceId
+  );
+  const setMarketplaceTargetWorld = useAppStore(
+    (s) => s.setMarketplaceTargetWorld
   );
   const pushToast = useAppStore((s) => s.pushToast);
   const removeToast = useAppStore((s) => s.removeToast);
@@ -61,6 +77,9 @@ export function InstanceContentStore({
   const [sort, setSort] = useState("relevance");
   const [installingId, setInstallingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>([]);
+  const topRef = useRef<HTMLDivElement>(null);
 
   const settingsQuery = useQuery({
     queryKey: ["app-settings"],
@@ -68,6 +87,25 @@ export function InstanceContentStore({
   });
   const cfApiKey = settingsQuery.data?.curseforgeApiKey ?? "";
   const projectType = kindToProjectType(kind);
+  const categoryGroups = groupCategories(getCategoriesForType(projectType));
+
+  // Switching between Mods / Resourcepacks / Shaders starts a fresh store view
+  useEffect(() => {
+    setSelectedCategories([]);
+    setPage(1);
+  }, [kind]);
+
+  const goToPage = (p: number) => {
+    setPage(p);
+    topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const toggleCategory = (id: string) => {
+    setSelectedCategories((prev) =>
+      prev.includes(id) ? prev.filter((c) => c !== id) : [...prev, id]
+    );
+    setPage(1);
+  };
 
   const searchQuery = useQuery({
     queryKey: [
@@ -78,6 +116,8 @@ export function InstanceContentStore({
       sort,
       instance.mcVersion,
       instance.loaderType,
+      selectedCategories.join(","),
+      page,
     ],
     queryFn: () =>
       api.marketplaceSearch({
@@ -86,12 +126,18 @@ export function InstanceContentStore({
         projectType,
         mcVersion: instance.mcVersion,
         loader: kind === "mod" ? instance.loaderType : null,
+        categories: selectedCategories.length > 0 ? selectedCategories : null,
         sort,
-        limit: 24,
+        offset: (page - 1) * PAGE_SIZE,
+        limit: PAGE_SIZE,
         curseforgeApiKey: source === "curseforge" ? cfApiKey : null,
       }),
+    placeholderData: keepPreviousData,
     enabled: source === "modrinth" || Boolean(cfApiKey.trim()),
   });
+
+  const totalHits = searchQuery.data?.totalHits ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalHits / PAGE_SIZE));
 
   const handleInstall = async (
     e: React.MouseEvent,
@@ -99,23 +145,40 @@ export function InstanceContentStore({
     title: string
   ) => {
     e.stopPropagation();
+    if (kind === "datapack" && !worldFolder) {
+      pushToast({
+        type: "warning",
+        title: "Выберите мир",
+        description: "Датапаки ставятся в папку конкретного мира.",
+      });
+      return;
+    }
     setInstallingId(projectId);
     const toastId = pushToast({
       type: "progress",
       title: `Установка «${title}»...`,
-      description: `Инстанс «${instance.name}» (${instance.mcVersion})`,
+      description:
+        kind === "datapack" && worldFolder
+          ? `Мир «${worldFolder}» • инстанс «${instance.name}»`
+          : `Инстанс «${instance.name}» (${instance.mcVersion})`,
     });
     try {
       const files = await api.marketplaceInstallProject(
         instance.id,
         projectId,
         null,
-        kind
+        kind,
+        kind === "datapack" ? worldFolder ?? null : null
       );
       removeToast(toastId);
       await queryClient.invalidateQueries({
         queryKey: ["instance-resources", instance.id],
       });
+      if (kind === "datapack") {
+        await queryClient.invalidateQueries({
+          queryKey: ["instance-worlds", instance.id],
+        });
+      }
       pushToast({
         type: "success",
         title: `Установлено: ${title}`,
@@ -162,7 +225,7 @@ export function InstanceContentStore({
   };
 
   return (
-    <div className="space-y-4">
+    <div ref={topRef} className="space-y-4 scroll-mt-4">
       {/* Store Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -182,6 +245,9 @@ export function InstanceContentStore({
             {kind === "mod" && instance.loaderType !== "vanilla" && (
               <span className="capitalize"> • {instance.loaderType}</span>
             )}
+            {kind === "datapack" && worldFolder && (
+              <> • мир «{worldFolder}»</>
+            )}
           </span>
         </div>
 
@@ -190,7 +256,10 @@ export function InstanceContentStore({
             <button
               key={src}
               type="button"
-              onClick={() => setSource(src)}
+              onClick={() => {
+                setSource(src);
+                setPage(1);
+              }}
               className={`px-3 py-1 rounded-full text-xs font-semibold capitalize transition cursor-pointer ${
                 source === src
                   ? "text-zinc-950"
@@ -213,6 +282,7 @@ export function InstanceContentStore({
         onSubmit={(e) => {
           e.preventDefault();
           setSubmittedQuery(query.trim());
+          setPage(1);
         }}
         className="flex flex-wrap items-center gap-2.5"
       >
@@ -227,19 +297,61 @@ export function InstanceContentStore({
         </div>
         <CustomSelect
           value={sort}
-          onChange={setSort}
-          options={[
-            { value: "relevance", label: "По релевантности" },
-            { value: "downloads", label: "По загрузкам" },
-            { value: "updated", label: "Недавно обновлённые" },
-            { value: "newest", label: "Новые" },
-          ]}
-          className="w-52"
+          onChange={(value) => {
+            setSort(value);
+            setPage(1);
+          }}
+          options={SORT_OPTIONS}
+          className="w-56"
         />
         <button type="submit" className="btn-luminous px-5 py-2 text-xs">
           Найти
         </button>
       </form>
+
+      {/* Modrinth-style category chips for this content type */}
+      {source === "modrinth" && (
+        <div className="space-y-2">
+          {categoryGroups.map(([group, chips]) => (
+            <div key={group} className="flex items-start gap-3">
+              <span className="w-32 shrink-0 pt-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">
+                {group}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                {chips.map((c) => {
+                  const active = selectedCategories.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => toggleCategory(c.id)}
+                      className={`px-3 py-1 rounded-full text-[11px] font-medium border transition cursor-pointer ${
+                        active
+                          ? "accent-active"
+                          : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:bg-white/[0.09]"
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+          {selectedCategories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategories([]);
+                setPage(1);
+              }}
+              className="ml-[8.75rem] px-3 py-1 rounded-full text-[11px] font-semibold text-zinc-400 hover:text-white cursor-pointer"
+            >
+              Сбросить категории
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Results */}
       {source === "curseforge" && !cfApiKey.trim() ? (
@@ -254,116 +366,155 @@ export function InstanceContentStore({
         <div className="obsidian-panel rounded-2xl border-red-500/30 p-4 text-xs text-red-300">
           {formatError(searchQuery.error)}
         </div>
+      ) : (searchQuery.data?.hits.length ?? 0) === 0 ? (
+        <div className="obsidian-panel rounded-2xl py-12 text-center space-y-3">
+          <div className="text-xs text-zinc-400">
+            Ничего не нашлось. Попробуйте изменить запрос или снять фильтры.
+          </div>
+          {selectedCategories.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCategories([]);
+                setPage(1);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/15 bg-white/[0.05] text-xs font-semibold text-zinc-200 hover:bg-white/10 cursor-pointer"
+            >
+              Сбросить категории
+            </button>
+          )}
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          {(searchQuery.data?.hits ?? []).map((proj) => {
-            const installedMatch = findInstalledResource(installed, {
-              slug: proj.slug,
-              title: proj.title,
-            });
-            return (
-              <div
-                key={`${proj.source}-${proj.id}`}
-                onClick={() => {
-                  setMarketplaceTargetInstanceId(instance.id);
-                  openMarketplaceProject({
-                    source:
-                      proj.source === "curseforge" ? "curseforge" : "modrinth",
-                    projectId: proj.id,
-                    projectType: proj.projectType || projectType,
-                    returnToInstanceId: instance.id,
-                    returnToTab: kindToTab(kind),
-                  });
-                }}
-                className="obsidian-panel rounded-2xl hover:border-white/20 transition p-4 flex gap-3.5 cursor-pointer"
-              >
-                {proj.iconUrl ? (
-                  <img
-                    src={proj.iconUrl}
-                    alt={proj.title}
-                    className="w-12 h-12 rounded-xl object-cover bg-zinc-900 border border-white/10 shrink-0"
-                  />
-                ) : (
-                  <div className="w-12 h-12 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400 shrink-0">
-                    <Package className="w-5 h-5" />
-                  </div>
-                )}
-
-                <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
-                  <div>
-                    <div className="flex items-center justify-between gap-2">
-                      <h3 className="text-sm font-bold text-white truncate">
-                        {proj.title}
-                      </h3>
-                      <span className="text-[11px] font-mono text-zinc-400 shrink-0">
-                        {proj.downloads >= 1_000_000
-                          ? `${(proj.downloads / 1_000_000).toFixed(1)}M ↓`
-                          : `${(proj.downloads / 1000).toFixed(1)}k ↓`}
-                      </span>
+        <>
+          <div className="flex items-center justify-between text-xs text-zinc-400 px-1">
+            <span>
+              Найдено:{" "}
+              <strong className="font-mono text-zinc-200">
+                {totalHits.toLocaleString("ru-RU")}
+              </strong>
+            </span>
+            <span className="font-mono">
+              Страница {page} / {totalPages.toLocaleString("ru-RU")}
+            </span>
+          </div>
+          <div
+            className={`grid grid-cols-1 md:grid-cols-2 gap-3.5 transition-opacity ${
+              searchQuery.isPlaceholderData ? "opacity-50" : ""
+            }`}
+          >
+            {(searchQuery.data?.hits ?? []).map((proj) => {
+              const installedMatch = findInstalledResource(installed, {
+                slug: proj.slug,
+                title: proj.title,
+              });
+              return (
+                <div
+                  key={`${proj.source}-${proj.id}`}
+                  onClick={() => {
+                    setMarketplaceTargetInstanceId(instance.id);
+                    if (kind === "datapack") {
+                      setMarketplaceTargetWorld(worldFolder ?? "");
+                    }
+                    openMarketplaceProject({
+                      source:
+                        proj.source === "curseforge" ? "curseforge" : "modrinth",
+                      projectId: proj.id,
+                      projectType: proj.projectType || projectType,
+                      returnToInstanceId: instance.id,
+                      returnToTab: kindToTab(kind),
+                    });
+                  }}
+                  className="obsidian-panel rounded-2xl hover:border-white/20 transition p-4 flex gap-3.5 cursor-pointer"
+                >
+                  {proj.iconUrl ? (
+                    <img
+                      src={proj.iconUrl}
+                      alt={proj.title}
+                      className="w-12 h-12 rounded-xl object-cover bg-zinc-900 border border-white/10 shrink-0"
+                    />
+                  ) : (
+                    <div className="w-12 h-12 rounded-xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-zinc-400 shrink-0">
+                      <Package className="w-5 h-5" />
                     </div>
-                    <p className="text-xs text-zinc-400 line-clamp-2 mt-0.5 leading-relaxed">
-                      {proj.description}
-                    </p>
-                  </div>
+                  )}
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] text-zinc-500 truncate">
-                      by {proj.author}
-                    </span>
-
-                    {installedMatch ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-700/50 border border-white/10 text-zinc-400 text-[11px] font-semibold cursor-not-allowed"
-                        >
-                          <Check className="w-3 h-3" />
-                          Установлено
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deletingId === proj.id}
-                          onClick={(e) =>
-                            handleDelete(
-                              e,
-                              proj.id,
-                              proj.title,
-                              installedMatch.path
-                            )
-                          }
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 text-[11px] font-semibold transition cursor-pointer"
-                        >
-                          {deletingId === proj.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Trash2 className="w-3 h-3" />
-                          )}
-                          Удалить
-                        </button>
+                  <div className="min-w-0 flex-1 flex flex-col justify-between gap-2">
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-bold text-white truncate">
+                          {proj.title}
+                        </h3>
+                        <span className="text-[11px] font-mono text-zinc-400 shrink-0">
+                          {proj.downloads >= 1_000_000
+                            ? `${(proj.downloads / 1_000_000).toFixed(1)}M ↓`
+                            : `${(proj.downloads / 1000).toFixed(1)}k ↓`}
+                        </span>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={installingId === proj.id}
-                        onClick={(e) => handleInstall(e, proj.id, proj.title)}
-                        className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold transition cursor-pointer"
-                      >
-                        {installingId === proj.id ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        ) : (
-                          <Download className="w-3.5 h-3.5 icon-bounce-hover" />
-                        )}
-                        Установить
-                      </button>
-                    )}
+                      <p className="text-xs text-zinc-400 line-clamp-2 mt-0.5 leading-relaxed">
+                        {proj.description}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-zinc-500 truncate">
+                        by {proj.author}
+                      </span>
+
+                      {installedMatch ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-zinc-700/50 border border-white/10 text-zinc-400 text-[11px] font-semibold cursor-not-allowed"
+                          >
+                            <Check className="w-3 h-3" />
+                            Установлено
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingId === proj.id}
+                            onClick={(e) =>
+                              handleDelete(
+                                e,
+                                proj.id,
+                                proj.title,
+                                installedMatch.path
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-500/15 border border-red-500/35 text-red-400 hover:bg-red-500/25 text-[11px] font-semibold transition cursor-pointer"
+                          >
+                            {deletingId === proj.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3 h-3" />
+                            )}
+                            Удалить
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={installingId === proj.id}
+                          onClick={(e) => handleInstall(e, proj.id, proj.title)}
+                          className="group inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 text-xs font-bold transition cursor-pointer"
+                        >
+                          {installingId === proj.id ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 icon-bounce-hover" />
+                          )}
+                          Установить
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+          <Pagination page={page} totalPages={totalPages} onChange={goToPage} />
+        </>
       )}
     </div>
   );

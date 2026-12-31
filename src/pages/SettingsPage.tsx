@@ -50,6 +50,21 @@ function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+/** Order-independent JSON for comparing a draft with the last saved settings. */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
+}
+
 export function SettingsPage() {
   const locale = useAppStore((s) => s.locale);
   const setLocale = useAppStore((s) => s.setLocale);
@@ -59,6 +74,7 @@ export function SettingsPage() {
 
   const [section, setSection] = useState<SettingsSection>("appearance");
   const [draft, setDraft] = useState<AppSettings | null>(null);
+  const [savedSettings, setSavedSettings] = useState<AppSettings | null>(null);
   const [installingMajor, setInstallingMajor] = useState<number | null>(null);
   const bgInputRef = useRef<HTMLInputElement>(null);
 
@@ -86,12 +102,16 @@ export function SettingsPage() {
   useEffect(() => {
     if (settingsQuery.data) {
       setDraft(settingsQuery.data);
+      // The first load is the baseline; later cache updates can be live previews
+      // (background blur/dim) that are not saved yet.
+      setSavedSettings((prev) => prev ?? settingsQuery.data);
     }
   }, [settingsQuery.data]);
 
   const saveMutation = useMutation({
     mutationFn: (next: AppSettings) => api.updateAppSettings(next),
     onSuccess: (saved) => {
+      setSavedSettings(saved);
       queryClient.setQueryData(["app-settings"], saved);
       setLocale(saved.locale === "en" ? "en" : "ru");
       pushToast({ type: "success", title: t.detail.saved });
@@ -165,6 +185,11 @@ export function SettingsPage() {
     Math.max(4096, Math.floor((sysInfoQuery.data?.totalMemoryMb ?? 16384) / 512) * 512)
   );
 
+  const hasUnsavedChanges = Boolean(
+    savedSettings &&
+      stableStringify(draft) !== stableStringify(savedSettings)
+  );
+
   const navTabs: { id: SettingsSection; label: string; icon: typeof Palette }[] = [
     { id: "appearance", label: "Внешний вид", icon: Palette },
     { id: "general", label: "Общие", icon: Sliders },
@@ -189,8 +214,15 @@ export function SettingsPage() {
         <button
           type="button"
           onClick={() => saveMutation.mutate(draft)}
-          disabled={saveMutation.isPending}
-          className="btn-luminous px-5 py-2.5 text-xs"
+          disabled={!hasUnsavedChanges || saveMutation.isPending}
+          title={
+            !hasUnsavedChanges ? "Нет несохранённых изменений" : undefined
+          }
+          className={
+            hasUnsavedChanges
+              ? "btn-luminous px-5 py-2.5 text-xs"
+              : "inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full border border-white/[0.08] bg-white/[0.03] text-zinc-500 text-xs font-semibold cursor-not-allowed"
+          }
         >
           <Save className="w-3.5 h-3.5" />
           {t.settings.saveSettings}
@@ -237,6 +269,7 @@ export function SettingsPage() {
                       setDraft(next);
                       applyThemeWithWave(next.theme, next.accentColor);
                       api.updateAppSettings(next).then((saved) => {
+                        setSavedSettings(saved);
                         queryClient.setQueryData(["app-settings"], saved);
                       });
                     }}
@@ -289,6 +322,7 @@ export function SettingsPage() {
                         setDraft(next);
                         applyThemeWithWave(next.theme, next.accentColor, origin);
                         api.updateAppSettings(next).then((saved) => {
+                          setSavedSettings(saved);
                           queryClient.setQueryData(["app-settings"], saved);
                         });
                       }}

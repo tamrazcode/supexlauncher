@@ -143,6 +143,16 @@ export const api = {
     invoke<LoaderVersionInfo[]>("fetch_loader_versions", { loaderType, mcVersion }),
   listInstanceResources: (instanceId: string, kind: ResourceKind) =>
     invoke<InstalledResource[]>("list_instance_resources", { instanceId, kind }),
+  listWorldResources: (
+    instanceId: string,
+    worldFolder: string,
+    kind: ResourceKind
+  ) =>
+    invoke<InstalledResource[]>("list_world_resources", {
+      instanceId,
+      worldFolder,
+      kind,
+    }),
   importInstanceResource: (
     instanceId: string,
     filePath: string,
@@ -209,13 +219,15 @@ export const api = {
     instanceId: string,
     projectId: string,
     versionId: string | null,
-    kind: ResourceKind
+    kind: ResourceKind,
+    worldFolder?: string | null
   ) =>
     invoke<string[]>("marketplace_install_project", {
       instanceId,
       projectId,
       versionId,
       kind,
+      worldFolder: worldFolder ?? null,
     }),
   checkInstanceModUpdates: (instanceId: string) =>
     invoke<ModUpdateItem[]>("check_instance_mod_updates", { instanceId }),
