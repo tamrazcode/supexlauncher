@@ -223,6 +223,27 @@ pub fn run() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             tray_builder.build(app)?;
+
+            // Proactive Microsoft token keeper: validate/refresh at startup and
+            // every 15 minutes (refresh happens ~20 minutes before expiry).
+            {
+                let auth_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    loop {
+                        let (db, client) = {
+                            let st = auth_handle.state::<AppState>();
+                            (st.db.clone(), st.downloader.client().clone())
+                        };
+                        let statuses =
+                            auth::refresh_all_microsoft_accounts(&db, &client, false).await;
+                        if !statuses.is_empty() {
+                            let _ = auth_handle.emit("auth://token-status", &statuses);
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(15 * 60)).await;
+                    }
+                });
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -243,6 +264,8 @@ pub fn run() {
             commands::open_path_in_explorer,
             commands::open_external_url,
             commands::list_accounts,
+            commands::get_auth_statuses,
+            commands::refresh_microsoft_tokens,
             commands::create_offline_account,
             commands::set_active_account,
             commands::delete_account,

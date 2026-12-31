@@ -225,9 +225,37 @@ pub async fn refresh_microsoft_session(
         .await?;
 
     if !resp.status().is_success() {
-        return Err(AppError::Validation(
-            "Сессия Microsoft истекла — пожалуйста, войдите в аккаунт заново.".into(),
-        ));
+        let http_status = resp.status();
+        let err_body = resp.json().await.unwrap_or(MsTokenErrorResponse {
+            error: "unknown_error".into(),
+            error_description: None,
+        });
+        let code = err_body.error.to_lowercase();
+        // Refresh token expired / revoked / requires interactive consent.
+        if matches!(
+            code.as_str(),
+            "invalid_grant" | "interaction_required" | "consent_required" | "login_required"
+        ) {
+            return Err(AppError::Validation(
+                "Сессия Microsoft истекла — пожалуйста, войдите в аккаунт заново.".into(),
+            ));
+        }
+        if http_status.is_server_error() {
+            return Err(AppError::Other(format!(
+                "Сервер Microsoft временно недоступен (HTTP {}). Попробуем позже.",
+                http_status.as_u16()
+            )));
+        }
+        let description: String = err_body
+            .error_description
+            .unwrap_or_default()
+            .chars()
+            .take(200)
+            .collect();
+        return Err(AppError::Other(format!(
+            "Не удалось обновить токен Microsoft ({}): {}",
+            code, description
+        )));
     }
 
     let ms_tok: MsTokenResponse = resp.json().await?;

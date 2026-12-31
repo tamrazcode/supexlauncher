@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::auth::microsoft::{self, DeviceCodeInfo, McProfile};
 use crate::auth::yggdrasil::{self, YggdrasilLoginResult, YggdrasilProfile};
-use crate::auth::{self, Account, CreateOfflineAccountRequest};
+use crate::auth::{self, Account, AuthStatus, CreateOfflineAccountRequest};
 use crate::config::{
     atomic_write, collect_storage_breakdown, collect_system_info, AppSettings, StorageBreakdown,
     SystemInfo,
@@ -270,6 +270,24 @@ pub fn delete_account(state: State<'_, AppState>, id: String) -> AppResult<()> {
 }
 
 #[tauri::command]
+pub fn get_auth_statuses() -> Vec<AuthStatus> {
+    auth::get_auth_statuses()
+}
+
+#[tauri::command]
+pub async fn refresh_microsoft_tokens(
+    state: State<'_, AppState>,
+    force: Option<bool>,
+) -> AppResult<Vec<AuthStatus>> {
+    Ok(auth::refresh_all_microsoft_accounts(
+        &state.db,
+        state.downloader.client(),
+        force.unwrap_or(true),
+    )
+    .await)
+}
+
+#[tauri::command]
 pub async fn ms_start_device_code(state: State<'_, AppState>) -> AppResult<DeviceCodeInfo> {
     microsoft::start_device_code_flow(state.downloader.client()).await
 }
@@ -284,6 +302,12 @@ pub async fn ms_poll_device_code(
     match maybe_auth {
         Some(auth_res) => {
             let acc = auth::upsert_microsoft_account(&state.db, &auth_res)?;
+            auth::mark_microsoft_session_valid(
+                &state.db,
+                &acc.id,
+                &acc.username,
+                auth_res.tokens.expires_at,
+            );
             Ok(Some(acc))
         }
         None => Ok(None),

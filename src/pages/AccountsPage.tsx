@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
   Globe,
   Loader2,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Trash2,
   Upload,
@@ -16,6 +18,7 @@ import { useAppStore } from "../stores/appStore";
 import { getDict } from "../i18n";
 import type {
   Account,
+  AuthStatus,
   DeviceCodeInfo,
   YggdrasilLoginResult,
 } from "../lib/types";
@@ -66,6 +69,32 @@ export function AccountsPage() {
     queryFn: () => api.listAccounts(),
   });
 
+  const authStatusesQuery = useQuery({
+    queryKey: ["auth-statuses"],
+    queryFn: () => api.getAuthStatuses(),
+    staleTime: Infinity,
+  });
+  const authStatusByAccount = new Map<string, AuthStatus>(
+    (authStatusesQuery.data ?? []).map((s) => [s.accountId, s])
+  );
+  const microsoftAccounts = (accountsQuery.data ?? []).filter(
+    (a) => a.accountType === "microsoft"
+  );
+  const refreshAuthMutation = useMutation({
+    mutationFn: () => api.refreshMicrosoftTokens(true),
+    onSuccess: (statuses) => {
+      queryClient.setQueryData(["auth-statuses"], statuses);
+      const reauth = statuses.filter((s) => s.status === "reauth_required");
+      showToast(
+        reauth.length > 0 ? "warning" : "success",
+        reauth.length > 0
+          ? "Есть аккаунты, требующие повторного входа"
+          : "Сессии Microsoft активны"
+      );
+    },
+    onError: (e) => showToast("error", formatError(e)),
+  });
+
   const activeAccount: Account | null =
     accountsQuery.data?.find((a) => a.isActive) ?? accountsQuery.data?.[0] ?? null;
 
@@ -93,6 +122,12 @@ export function AccountsPage() {
           setMsPolling(false);
           setDeviceCode(null);
           await queryClient.invalidateQueries({ queryKey: ["accounts"] });
+          try {
+            const statuses = await api.refreshMicrosoftTokens(false);
+            queryClient.setQueryData(["auth-statuses"], statuses);
+          } catch {
+            // The background checker will retry status validation.
+          }
           showToast("success", `Вход Microsoft выполнен: ${account.username}`);
           return;
         }
@@ -298,6 +333,93 @@ export function AccountsPage() {
                   <p className="text-xs text-zinc-400 leading-relaxed">
                     Официальная авторизация Microsoft OAuth 2.0 (Xbox Live → XSTS → Minecraft Services). Токены хранятся исключительно в системном хранилище Windows Credential Manager / Keychain.
                   </p>
+
+                  <div className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="text-[11px] text-zinc-400 leading-relaxed max-w-xl">
+                        Токены проверяются при запуске и автоматически обновляются, пока приложение открыто. Если сессия Microsoft истечёт, здесь появится предупреждение и кнопка повторного входа.
+                      </div>
+                      {microsoftAccounts.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => refreshAuthMutation.mutate()}
+                          disabled={refreshAuthMutation.isPending}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20 disabled:opacity-50 text-xs font-semibold transition cursor-pointer"
+                        >
+                          {refreshAuthMutation.isPending ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5" />
+                          )}
+                          Проверить токены
+                        </button>
+                      )}
+                    </div>
+
+                    {microsoftAccounts.map((acc) => {
+                      const st = authStatusByAccount.get(acc.id);
+                      const status = st?.status ?? "checking";
+                      const label =
+                        status === "valid"
+                          ? "Сессия активна"
+                          : status === "reauth_required"
+                            ? "Нужно войти заново"
+                            : status === "error"
+                              ? "Ошибка проверки"
+                              : "Проверка...";
+                      const pillClass =
+                        status === "valid"
+                          ? "bg-emerald-500/15 text-emerald-300"
+                          : status === "reauth_required"
+                            ? "bg-red-500/15 text-red-300"
+                            : status === "error"
+                              ? "bg-amber-500/15 text-amber-300"
+                              : "bg-zinc-700/40 text-zinc-300";
+                      const expiresText = st?.expiresAt
+                        ? new Date(st.expiresAt * 1000).toLocaleString()
+                        : null;
+                      const detail =
+                        status === "valid"
+                          ? expiresText
+                            ? `Токен активен до ${expiresText}. Обновляется автоматически.`
+                            : "Токен активен. Обновляется автоматически."
+                          : status === "reauth_required"
+                            ? st?.error || "Сессия Microsoft истекла. Войдите в аккаунт заново."
+                            : status === "error"
+                              ? st?.error || "Не удалось проверить сессию Microsoft."
+                              : "Проверяем сохранённые токены Microsoft…";
+                      return (
+                        <div
+                          key={acc.id}
+                          className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-zinc-100 truncate">
+                                {acc.username}
+                              </span>
+                              <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${pillClass}`}>
+                                {label}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-zinc-400 mt-1 break-words">
+                              {detail}
+                            </div>
+                          </div>
+                          {status === "reauth_required" && (
+                            <button
+                              type="button"
+                              onClick={startMsLogin}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500 text-zinc-950 hover:bg-sky-400 text-xs font-bold transition cursor-pointer shrink-0"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Войти заново
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
 
                   {!deviceCode ? (
                     <button
@@ -543,6 +665,13 @@ export function AccountsPage() {
                           {t.accounts.active}
                         </span>
                       )}
+                      {acc.accountType === "microsoft" &&
+                        authStatusByAccount.get(acc.id)?.status === "reauth_required" && (
+                          <span className="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-300">
+                            <AlertTriangle className="w-3 h-3" />
+                            Нужен вход
+                          </span>
+                        )}
                     </div>
                     <div className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
                       UUID: {acc.uuid}

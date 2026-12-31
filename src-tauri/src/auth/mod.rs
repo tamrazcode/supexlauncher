@@ -2,6 +2,9 @@ pub mod microsoft;
 pub mod secrets;
 pub mod yggdrasil;
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use chrono::Utc;
 use md5::{Digest, Md5};
 use rusqlite::{params, OptionalExtension};
@@ -15,6 +18,199 @@ use crate::config::LauncherPaths;
 use crate::db::Database;
 use crate::downloader::{Downloader, ProgressCallback};
 use crate::error::{AppError, AppResult};
+
+const PROACTIVE_REFRESH_MARGIN_SECS: i64 = 20 * 60;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthStatus {
+    pub account_id: String,
+    pub username: String,
+    /// "valid" | "reauth_required" | "error"
+    pub status: String,
+    pub expires_at: Option<i64>,
+    pub checked_at: i64,
+    pub last_refresh_at: Option<i64>,
+    pub error: Option<String>,
+}
+
+fn auth_status_store() -> &'static std::sync::Mutex<HashMap<String, AuthStatus>> {
+    static STORE: OnceLock<std::sync::Mutex<HashMap<String, AuthStatus>>> = OnceLock::new();
+    STORE.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn refresh_guard() -> &'static tokio::sync::Mutex<()> {
+    static GUARD: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
+    GUARD.get_or_init(|| tokio::sync::Mutex::new(()))
+}
+
+pub fn get_auth_statuses() -> Vec<AuthStatus> {
+    let mut list: Vec<AuthStatus> = auth_status_store()
+        .lock()
+        .map(|map| map.values().cloned().collect())
+        .unwrap_or_default();
+    list.sort_by(|a, b| a.username.to_lowercase().cmp(&b.username.to_lowercase()));
+    list
+}
+
+fn store_auth_status(status: &AuthStatus) {
+    if let Ok(mut map) = auth_status_store().lock() {
+        map.insert(status.account_id.clone(), status.clone());
+    }
+}
+
+pub fn remove_auth_status(account_id: &str) {
+    if let Ok(mut map) = auth_status_store().lock() {
+        map.remove(account_id);
+    }
+}
+
+fn previous_last_refresh(account_id: &str) -> Option<i64> {
+    auth_status_store()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(account_id).and_then(|s| s.last_refresh_at))
+}
+
+#[derive(Debug, Clone, Default)]
+struct RefreshState {
+    last_attempt_at: Option<i64>,
+    last_success_at: Option<i64>,
+    failures: i64,
+    next_retry_at: Option<i64>,
+    reauth_required: bool,
+    last_error: Option<String>,
+}
+
+fn load_refresh_state(db: &Database, account_id: &str) -> RefreshState {
+    db.with_conn(|conn| {
+        let state = conn
+            .query_row(
+                "SELECT last_attempt_at, last_success_at, failures, next_retry_at, reauth_required, last_error
+                 FROM auth_refresh_state WHERE account_id = ?1",
+                params![account_id],
+                |row| {
+                    Ok(RefreshState {
+                        last_attempt_at: row.get(0)?,
+                        last_success_at: row.get(1)?,
+                        failures: row.get(2)?,
+                        next_retry_at: row.get(3)?,
+                        reauth_required: row.get::<_, i64>(4)? != 0,
+                        last_error: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(state.unwrap_or_default())
+    })
+    .unwrap_or_default()
+}
+
+fn save_refresh_state(db: &Database, account_id: &str, state: &RefreshState) {
+    let now = Utc::now().timestamp();
+    let _ = db.with_conn(|conn| {
+        conn.execute(
+            "INSERT INTO auth_refresh_state
+                (account_id, last_attempt_at, last_success_at, failures, next_retry_at, reauth_required, last_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(account_id) DO UPDATE SET
+                last_attempt_at = excluded.last_attempt_at,
+                last_success_at = excluded.last_success_at,
+                failures = excluded.failures,
+                next_retry_at = excluded.next_retry_at,
+                reauth_required = excluded.reauth_required,
+                last_error = excluded.last_error,
+                updated_at = excluded.updated_at",
+            params![
+                account_id,
+                state.last_attempt_at,
+                state.last_success_at,
+                state.failures,
+                state.next_retry_at,
+                if state.reauth_required { 1 } else { 0 },
+                state.last_error,
+                now
+            ],
+        )?;
+        Ok(())
+    });
+}
+
+fn failure_backoff_secs(failures: i64) -> i64 {
+    let exp = failures.saturating_sub(1).clamp(0, 10) as u32;
+    300_i64.saturating_mul(1_i64 << exp).min(6 * 3600)
+}
+
+pub fn mark_microsoft_session_valid(
+    db: &Database,
+    account_id: &str,
+    username: &str,
+    expires_at: Option<i64>,
+) {
+    let now = Utc::now().timestamp();
+    store_auth_status(&AuthStatus {
+        account_id: account_id.to_string(),
+        username: username.to_string(),
+        status: "valid".into(),
+        expires_at,
+        checked_at: now,
+        last_refresh_at: Some(now),
+        error: None,
+    });
+    save_refresh_state(
+        db,
+        account_id,
+        &RefreshState {
+            last_attempt_at: Some(now),
+            last_success_at: Some(now),
+            failures: 0,
+            next_retry_at: None,
+            reauth_required: false,
+            last_error: None,
+        },
+    );
+}
+
+fn auth_error_status(
+    account: &Account,
+    err: &AppError,
+    expires_at: Option<i64>,
+    last_refresh_at: Option<i64>,
+) -> AuthStatus {
+    let reauth = matches!(err, AppError::Validation(_));
+    AuthStatus {
+        account_id: account.id.clone(),
+        username: account.username.clone(),
+        status: if reauth { "reauth_required" } else { "error" }.into(),
+        expires_at,
+        checked_at: Utc::now().timestamp(),
+        last_refresh_at,
+        error: Some(err.to_string()),
+    }
+}
+
+fn persist_refresh_failure(
+    db: &Database,
+    account: &Account,
+    err: &AppError,
+    expires_at: Option<i64>,
+) -> AuthStatus {
+    let now = Utc::now().timestamp();
+    let mut state = load_refresh_state(db, &account.id);
+    state.last_attempt_at = Some(now);
+    state.last_error = Some(err.to_string());
+    if matches!(err, AppError::Validation(_)) {
+        state.reauth_required = true;
+        state.next_retry_at = None;
+    } else {
+        state.failures = state.failures.saturating_add(1);
+        state.next_retry_at = Some(now + failure_backoff_secs(state.failures));
+    }
+    save_refresh_state(db, &account.id, &state);
+    let status = auth_error_status(account, err, expires_at, state.last_success_at);
+    store_auth_status(&status);
+    status
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -275,6 +471,7 @@ pub fn set_active_account(db: &Database, id: &str) -> AppResult<Account> {
 
 pub fn delete_account(db: &Database, id: &str) -> AppResult<()> {
     let _ = secrets::delete_tokens(id);
+    remove_auth_status(id);
     db.with_conn(|conn| {
         let was_active: i64 = conn
             .query_row(
@@ -289,6 +486,10 @@ pub fn delete_account(db: &Database, id: &str) -> AppResult<()> {
         if affected == 0 {
             return Err(AppError::NotFound(format!("Account {} not found", id)));
         }
+        conn.execute(
+            "DELETE FROM auth_refresh_state WHERE account_id = ?1",
+            params![id],
+        )?;
 
         if was_active != 0 {
             if let Some(next_id) = conn
@@ -477,12 +678,22 @@ pub async fn resolve_launch_credentials(
             extra_jvm_args: Vec::new(),
         }),
         AccountType::Microsoft => {
-            let mut tokens = secrets::load_tokens(&account.id)?.ok_or_else(|| {
-                AppError::Validation(
-                    "Токены Microsoft не найдены в системном хранилище. Войдите в аккаунт заново."
-                        .into(),
-                )
-            })?;
+            let mut tokens = match secrets::load_tokens(&account.id)? {
+                Some(tokens) => tokens,
+                None => {
+                    let err = AppError::Validation(
+                        "Токены Microsoft не найдены в системном хранилище. Войдите в аккаунт заново."
+                            .into(),
+                    );
+                    store_auth_status(&auth_error_status(
+                        account,
+                        &err,
+                        None,
+                        previous_last_refresh(&account.id),
+                    ));
+                    return Err(err);
+                }
+            };
 
             let now = Utc::now().timestamp();
             let expired = tokens.expires_at.map(|exp| now >= exp - 300).unwrap_or(true);
@@ -490,14 +701,43 @@ pub async fn resolve_launch_credentials(
             let mut uuid = account.uuid.clone();
 
             if expired {
-                let refresh = tokens.refresh_token.as_deref().ok_or_else(|| {
-                    AppError::Validation(
-                        "Токен Microsoft истёк. Пожалуйста, выполните вход заново.".into(),
-                    )
-                })?;
-                let refreshed =
-                    microsoft::refresh_microsoft_session(downloader.client(), refresh).await?;
+                let refresh_state = load_refresh_state(db, &account.id);
+                if refresh_state.reauth_required {
+                    return Err(AppError::Validation(
+                        refresh_state.last_error.unwrap_or_else(|| {
+                            "Сессия Microsoft истекла — войдите в аккаунт заново.".into()
+                        }),
+                    ));
+                }
+                let refresh = match tokens.refresh_token.as_deref() {
+                    Some(refresh) => refresh,
+                    None => {
+                        let err = AppError::Validation(
+                            "Токен Microsoft истёк. Пожалуйста, выполните вход заново.".into(),
+                        );
+                        persist_refresh_failure(db, account, &err, tokens.expires_at);
+                        return Err(err);
+                    }
+                };
+                let refreshed = match microsoft::refresh_microsoft_session(
+                    downloader.client(),
+                    refresh,
+                )
+                .await
+                {
+                    Ok(refreshed) => refreshed,
+                    Err(err) => {
+                        persist_refresh_failure(db, account, &err, tokens.expires_at);
+                        return Err(err);
+                    }
+                };
                 let updated = upsert_microsoft_account(db, &refreshed)?;
+                mark_microsoft_session_valid(
+                    db,
+                    &updated.id,
+                    &updated.username,
+                    refreshed.tokens.expires_at,
+                );
                 username = updated.username;
                 uuid = updated.uuid;
                 tokens = refreshed.tokens;
@@ -557,14 +797,230 @@ pub async fn get_valid_microsoft_token(
     })?;
     let now = Utc::now().timestamp();
     if tokens.expires_at.map(|exp| now >= exp - 300).unwrap_or(true) {
-        let refresh = tokens.refresh_token.as_deref().ok_or_else(|| {
-            AppError::Validation("Токен Microsoft истёк. Войдите заново.".into())
-        })?;
-        let refreshed = microsoft::refresh_microsoft_session(client, refresh).await?;
-        let _ = upsert_microsoft_account(db, &refreshed)?;
+        let refresh_state = load_refresh_state(db, account_id);
+        if refresh_state.reauth_required {
+            return Err(AppError::Validation(
+                refresh_state.last_error.unwrap_or_else(|| {
+                    "Сессия Microsoft истекла — войдите в аккаунт заново.".into()
+                }),
+            ));
+        }
+        if let Some(next_retry) = refresh_state.next_retry_at {
+            if now < next_retry {
+                return Err(AppError::Other(
+                    refresh_state.last_error.unwrap_or_else(|| {
+                        "Не удалось обновить токен Microsoft. Повторим позже.".into()
+                    }),
+                ));
+            }
+        }
+        let refresh = match tokens.refresh_token.as_deref() {
+            Some(refresh) => refresh,
+            None => {
+                let err = AppError::Validation("Токен Microsoft истёк. Войдите заново.".into());
+                if let Ok(Some(account)) = get_account(db, account_id) {
+                    persist_refresh_failure(db, &account, &err, tokens.expires_at);
+                }
+                return Err(err);
+            }
+        };
+        let refreshed = match microsoft::refresh_microsoft_session(client, refresh).await {
+            Ok(refreshed) => refreshed,
+            Err(err) => {
+                if let Ok(Some(account)) = get_account(db, account_id) {
+                    persist_refresh_failure(db, &account, &err, tokens.expires_at);
+                }
+                return Err(err);
+            }
+        };
+        let updated = upsert_microsoft_account(db, &refreshed)?;
+        mark_microsoft_session_valid(
+            db,
+            &updated.id,
+            &updated.username,
+            refreshed.tokens.expires_at,
+        );
         tokens = refreshed.tokens;
     }
     Ok(tokens.access_token)
+}
+
+async fn refresh_microsoft_account(
+    db: &Database,
+    client: &reqwest::Client,
+    account: &Account,
+    force: bool,
+) -> AuthStatus {
+    let now = Utc::now().timestamp();
+    let state = load_refresh_state(db, &account.id);
+    let last_refresh = state.last_success_at.or_else(|| previous_last_refresh(&account.id));
+    let tokens = match secrets::load_tokens(&account.id) {
+        Ok(Some(tokens)) => tokens,
+        Ok(None) => {
+            let err = AppError::Validation(
+                "Токены Microsoft не найдены. Войдите в аккаунт заново.".into(),
+            );
+            return persist_refresh_failure(db, account, &err, None);
+        }
+        Err(err) => return persist_refresh_failure(db, account, &err, None),
+    };
+    let expires_at = tokens.expires_at;
+
+    // Manual "Check tokens" bypasses the failure backoff, but not more than
+    // once per minute so repeated clicks cannot spam the Microsoft endpoint.
+    if force && state.last_attempt_at.map(|t| now - t < 60).unwrap_or(false) {
+        if state.reauth_required {
+            return AuthStatus {
+                account_id: account.id.clone(),
+                username: account.username.clone(),
+                status: "reauth_required".into(),
+                expires_at,
+                checked_at: now,
+                last_refresh_at: state.last_success_at,
+                error: state.last_error.clone(),
+            };
+        }
+        if let Some(err) = state.last_error.clone() {
+            return AuthStatus {
+                account_id: account.id.clone(),
+                username: account.username.clone(),
+                status: "error".into(),
+                expires_at,
+                checked_at: now,
+                last_refresh_at: state.last_success_at,
+                error: Some(err),
+            };
+        }
+        return AuthStatus {
+            account_id: account.id.clone(),
+            username: account.username.clone(),
+            status: "valid".into(),
+            expires_at,
+            checked_at: now,
+            last_refresh_at: state.last_success_at,
+            error: None,
+        };
+    }
+
+    // A refresh token rejected by Microsoft stays rejected until the user signs
+    // in again (or explicitly presses "Check tokens"). Do not hammer the endpoint.
+    if !force && state.reauth_required {
+        return AuthStatus {
+            account_id: account.id.clone(),
+            username: account.username.clone(),
+            status: "reauth_required".into(),
+            expires_at,
+            checked_at: now,
+            last_refresh_at: state.last_success_at,
+            error: state.last_error.clone(),
+        };
+    }
+
+    // Transient failures (network, 429, 5xx) use exponential backoff persisted
+    // in SQLite, so restarting the launcher does not reset the cooldown.
+    if !force {
+        if let Some(next_retry) = state.next_retry_at {
+            if now < next_retry {
+                let still_valid = expires_at.map(|exp| exp > now + 300).unwrap_or(false);
+                if still_valid {
+                    return AuthStatus {
+                        account_id: account.id.clone(),
+                        username: account.username.clone(),
+                        status: "valid".into(),
+                        expires_at,
+                        checked_at: now,
+                        last_refresh_at: state.last_success_at,
+                        error: None,
+                    };
+                }
+                return AuthStatus {
+                    account_id: account.id.clone(),
+                    username: account.username.clone(),
+                    status: "error".into(),
+                    expires_at,
+                    checked_at: now,
+                    last_refresh_at: state.last_success_at,
+                    error: state.last_error.clone().or_else(|| {
+                        Some("Не удалось обновить токен Microsoft. Повторим позже.".into())
+                    }),
+                };
+            }
+        }
+    }
+
+    let needs_refresh = force
+        || expires_at
+            .map(|exp| now >= exp - PROACTIVE_REFRESH_MARGIN_SECS)
+            .unwrap_or(true);
+    if !needs_refresh {
+        return AuthStatus {
+            account_id: account.id.clone(),
+            username: account.username.clone(),
+            status: "valid".into(),
+            expires_at,
+            checked_at: now,
+            last_refresh_at: last_refresh,
+            error: None,
+        };
+    }
+
+    let Some(refresh_token) = tokens.refresh_token.as_deref() else {
+        let err = AppError::Validation(
+            "Токен обновления Microsoft не найден. Войдите в аккаунт заново.".into(),
+        );
+        return persist_refresh_failure(db, account, &err, expires_at);
+    };
+
+    match microsoft::refresh_microsoft_session(client, refresh_token).await {
+        Ok(refreshed) => {
+            let refreshed_expires = refreshed.tokens.expires_at;
+            match upsert_microsoft_account(db, &refreshed) {
+                Ok(updated) => {
+                    mark_microsoft_session_valid(
+                        db,
+                        &updated.id,
+                        &updated.username,
+                        refreshed_expires,
+                    );
+                    let done_at = Utc::now().timestamp();
+                    AuthStatus {
+                        account_id: updated.id.clone(),
+                        username: updated.username.clone(),
+                        status: "valid".into(),
+                        expires_at: refreshed_expires,
+                        checked_at: done_at,
+                        last_refresh_at: Some(done_at),
+                        error: None,
+                    }
+                }
+                Err(err) => persist_refresh_failure(db, account, &err, refreshed_expires),
+            }
+        }
+        Err(err) => persist_refresh_failure(db, account, &err, expires_at),
+    }
+}
+
+/// Proactively validates/refreshes every Microsoft account. Serialized so a manual
+/// click and the background timer never rotate the same refresh token concurrently.
+pub async fn refresh_all_microsoft_accounts(
+    db: &Database,
+    client: &reqwest::Client,
+    force: bool,
+) -> Vec<AuthStatus> {
+    let _guard = refresh_guard().lock().await;
+    let Ok(accounts) = list_accounts(db) else {
+        return Vec::new();
+    };
+    let mut statuses = Vec::new();
+    for account in accounts
+        .into_iter()
+        .filter(|a| a.account_type == AccountType::Microsoft)
+    {
+        let status = refresh_microsoft_account(db, client, &account, force).await;
+        store_auth_status(&status);
+        statuses.push(status);
+    }
+    statuses
 }
 
 #[cfg(test)]
@@ -622,5 +1078,49 @@ mod tests {
         assert!(validate_username("valid_user123", false).is_ok());
         assert!(validate_username("bad name!", false).is_err());
         assert!(validate_username("bad name!", true).is_ok());
+    }
+
+    #[test]
+    fn refresh_backoff_grows_and_caps() {
+        assert_eq!(failure_backoff_secs(0), 300);
+        assert_eq!(failure_backoff_secs(1), 300);
+        assert_eq!(failure_backoff_secs(2), 600);
+        assert_eq!(failure_backoff_secs(4), 2400);
+        assert_eq!(failure_backoff_secs(30), 6 * 3600);
+    }
+
+    #[test]
+    fn refresh_state_is_persisted_across_restarts() {
+        let dir = tempdir().unwrap();
+        let db = Database::open(&dir.path().join("refresh.db")).unwrap();
+        let state = RefreshState {
+            last_attempt_at: Some(1000),
+            last_success_at: Some(900),
+            failures: 3,
+            next_retry_at: Some(2200),
+            reauth_required: false,
+            last_error: Some("temporary network error".into()),
+        };
+        save_refresh_state(&db, "acc-1", &state);
+        let loaded = load_refresh_state(&db, "acc-1");
+        assert_eq!(loaded.last_attempt_at, Some(1000));
+        assert_eq!(loaded.last_success_at, Some(900));
+        assert_eq!(loaded.failures, 3);
+        assert_eq!(loaded.next_retry_at, Some(2200));
+        assert!(!loaded.reauth_required);
+        assert_eq!(loaded.last_error.as_deref(), Some("temporary network error"));
+
+        // In-memory statuses and persisted state are independent, but deletion must clear both.
+        store_auth_status(&AuthStatus {
+            account_id: "acc-1".into(),
+            username: "Steve".into(),
+            status: "error".into(),
+            expires_at: None,
+            checked_at: 1000,
+            last_refresh_at: Some(900),
+            error: Some("x".into()),
+        });
+        remove_auth_status("acc-1");
+        assert!(get_auth_statuses().is_empty());
     }
 }

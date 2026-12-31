@@ -155,6 +155,27 @@ impl Database {
                 )?;
             }
 
+            if current_version < 3 {
+                conn.execute_batch(
+                    "
+                    CREATE TABLE IF NOT EXISTS auth_refresh_state (
+                        account_id TEXT PRIMARY KEY,
+                        last_attempt_at INTEGER,
+                        last_success_at INTEGER,
+                        failures INTEGER NOT NULL DEFAULT 0,
+                        next_retry_at INTEGER,
+                        reauth_required INTEGER NOT NULL DEFAULT 0,
+                        last_error TEXT,
+                        updated_at INTEGER NOT NULL
+                    );
+                    ",
+                )?;
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at) VALUES (3, ?1)",
+                    params![Utc::now().timestamp()],
+                )?;
+            }
+
             Ok(())
         })
     }

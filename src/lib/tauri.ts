@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   Account,
   AppSettings,
+  AuthStatus,
   BackendError,
   CrashAnalysis,
   CreateInstanceRequest,
@@ -68,6 +69,9 @@ export const api = {
     invoke<Account>("create_offline_account", { request }),
   setActiveAccount: (id: string) => invoke<Account>("set_active_account", { id }),
   deleteAccount: (id: string) => invoke<void>("delete_account", { id }),
+  getAuthStatuses: () => invoke<AuthStatus[]>("get_auth_statuses"),
+  refreshMicrosoftTokens: (force = true) =>
+    invoke<AuthStatus[]>("refresh_microsoft_tokens", { force }),
   msStartDeviceCode: () => invoke<DeviceCodeInfo>("ms_start_device_code"),
   msPollDeviceCode: (deviceCode: string) =>
     invoke<Account | null>("ms_poll_device_code", { deviceCode }),
@@ -281,4 +285,6 @@ export const events = {
     listen<InstanceLogEvent>("instance://log", (ev) => handler(ev.payload)),
   onInstanceStatus: (handler: (e: InstanceStatusEvent) => void): Promise<UnlistenFn> =>
     listen<InstanceStatusEvent>("instance://status", (ev) => handler(ev.payload)),
+  onAuthStatus: (handler: (e: AuthStatus[]) => void): Promise<UnlistenFn> =>
+    listen<AuthStatus[]>("auth://token-status", (ev) => handler(ev.payload)),
 };

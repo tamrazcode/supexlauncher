@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, events } from "./lib/tauri";
 import { useAppStore } from "./stores/appStore";
@@ -27,10 +27,18 @@ export function App() {
   const setCreateModalOpen = useAppStore((s) => s.setCreateModalOpen);
   const setLocale = useAppStore((s) => s.setLocale);
   const locale = useAppStore((s) => s.locale);
+  const pushToast = useAppStore((s) => s.pushToast);
   const upsertTask = useAppStore((s) => s.upsertTask);
   const appendLog = useAppStore((s) => s.appendLog);
   const setInstanceStatus = useAppStore((s) => s.setInstanceStatus);
   const queryClient = useQueryClient();
+  const notifiedReauth = useRef<Set<string>>(new Set());
+
+  const authStatusesQuery = useQuery({
+    queryKey: ["auth-statuses"],
+    queryFn: () => api.getAuthStatuses(),
+    staleTime: Infinity,
+  });
 
   // Load initial locale & subscribe to backend events
   useEffect(() => {
@@ -42,6 +50,7 @@ export function App() {
     let unlistenTask: (() => void) | undefined;
     let unlistenLog: (() => void) | undefined;
     let unlistenStatus: (() => void) | undefined;
+    let unlistenAuth: (() => void) | undefined;
 
     events.onTaskProgress((evt) => upsertTask(evt)).then((u) => (unlistenTask = u));
     events.onInstanceLog((evt) => appendLog(evt)).then((u) => (unlistenLog = u));
@@ -53,13 +62,42 @@ export function App() {
         }
       })
       .then((u) => (unlistenStatus = u));
+    events
+      .onAuthStatus((statuses) => {
+        queryClient.setQueryData(["auth-statuses"], statuses);
+        queryClient.invalidateQueries({ queryKey: ["accounts"] });
+      })
+      .then((u) => (unlistenAuth = u));
 
     return () => {
       unlistenTask?.();
       unlistenLog?.();
       unlistenStatus?.();
+      unlistenAuth?.();
     };
   }, [appendLog, queryClient, setInstanceStatus, setLocale, upsertTask]);
+
+  useEffect(() => {
+    const statuses = authStatusesQuery.data ?? [];
+    const reauthIds = new Set(
+      statuses
+        .filter((s) => s.status === "reauth_required")
+        .map((s) => s.accountId)
+    );
+    for (const id of Array.from(notifiedReauth.current)) {
+      if (!reauthIds.has(id)) notifiedReauth.current.delete(id);
+    }
+    for (const st of statuses) {
+      if (st.status === "reauth_required" && !notifiedReauth.current.has(st.accountId)) {
+        notifiedReauth.current.add(st.accountId);
+        pushToast({
+          type: "warning",
+          title: "Сессия Microsoft истекла",
+          description: `Аккаунт «${st.username}» требует повторного входа. Откройте «Аккаунты» и войдите заново.`,
+        });
+      }
+    }
+  }, [authStatusesQuery.data, pushToast]);
 
   // Translate the whole DOM (text, templates, placeholders/tooltips) and keep
   // watching for new nodes. Components read `getDict` for the few legacy keys.

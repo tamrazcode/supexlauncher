@@ -78,6 +78,16 @@ export interface Account {
   lastUsedAt: number | null;
 }
 
+export interface AuthStatus {
+  accountId: string;
+  username: string;
+  status: "valid" | "reauth_required" | "error" | string;
+  expiresAt: number | null;
+  checkedAt: number;
+  lastRefreshAt: number | null;
+  error: string | null;
+}
+
 export interface CreateOfflineAccountRequest {
   username: string;
   customUuid?: string | null;
