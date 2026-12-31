@@ -1,7 +1,9 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::UNIX_EPOCH;
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
@@ -57,7 +59,7 @@ pub struct GcReport {
     pub freed_bytes: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ParsedModMetadata {
     pub detected_kind: Option<ResourceKind>,
     pub mod_id: Option<String>,
@@ -361,7 +363,14 @@ pub fn import_resource_to_instance(
     })
 }
 
-/// Lists all installed resources of `kind` inside an instance directory.
+fn resource_meta_cache(
+) -> &'static Mutex<HashMap<(String, u64, u64), (String, ParsedModMetadata)>> {
+    static CACHE: OnceLock<Mutex<HashMap<(String, u64, u64), (String, ParsedModMetadata)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Lists all installed resources of `kind` inside an instance directory (with fast mtime/size metadata cache).
 pub fn list_instance_resources(
     instance_dir: &Path,
     kind: ResourceKind,
@@ -385,9 +394,34 @@ pub fn list_instance_resources(
             continue;
         }
 
-        let size_bytes = entry.metadata().map(|m| m.len()).unwrap_or(0);
-        let sha1 = compute_file_sha1(&path).unwrap_or_default();
-        let parsed = parse_archive_metadata(&path);
+        let meta_fs = entry.metadata().ok();
+        let size_bytes = meta_fs.as_ref().map(|m| m.len()).unwrap_or(0);
+        let mtime_secs = meta_fs
+            .as_ref()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let path_str = path.to_string_lossy().to_string();
+        let cache_key = (path_str.clone(), size_bytes, mtime_secs);
+
+        let (sha1, parsed) = if let Some(cached) = resource_meta_cache()
+            .lock()
+            .ok()
+            .and_then(|c| c.get(&cache_key).cloned())
+        {
+            cached
+        } else {
+            let s = compute_file_sha1(&path).unwrap_or_default();
+            let p = parse_archive_metadata(&path);
+            if let Ok(mut c) = resource_meta_cache().lock() {
+                if c.len() > 4000 {
+                    c.clear();
+                }
+                c.insert(cache_key, (s.clone(), p.clone()));
+            }
+            (s, p)
+        };
 
         out.push(InstalledResource {
             name: parsed.name.unwrap_or_else(|| {
@@ -397,7 +431,7 @@ pub fn list_instance_resources(
                     .to_string()
             }),
             file_name,
-            path: path.to_string_lossy().to_string(),
+            path: path_str,
             kind: kind.clone(),
             enabled,
             size_bytes,

@@ -35,6 +35,7 @@ export function HomePage() {
   const setPage = useAppStore((s) => s.setPage);
   const setCreateModalOpen = useAppStore((s) => s.setCreateModalOpen);
   const statuses = useAppStore((s) => s.statuses);
+  const statusesByAccount = useAppStore((s) => s.statusesByAccount);
   const pushToast = useAppStore((s) => s.pushToast);
   const instanceCtx = useInstanceContextMenu();
 
@@ -68,7 +69,17 @@ export function HomePage() {
     enabled: Boolean(featured),
   });
 
-  const featuredStatus = featured ? statuses[featured.id]?.status : undefined;
+  const featuredIsServer = Boolean(
+    featured &&
+      ["paper", "purpur", "vanilla-server"].includes(
+        featured.loaderType.toLowerCase()
+      )
+  );
+  const featuredStatus = featured
+    ? featuredIsServer
+      ? statuses[featured.id]?.status
+      : statusesByAccount[featured.id]?.[activeAccount?.id || "__global__"]?.status
+    : undefined;
   const featuredBusy =
     featuredStatus === "preparing" ||
     featuredStatus === "downloading" ||
@@ -89,7 +100,7 @@ export function HomePage() {
 
   const handleKill = async (id: string) => {
     try {
-      await api.killInstance(id);
+      await api.killInstance(id, featuredIsServer ? null : activeAccount?.id ?? null);
     } catch (err) {
       pushToast({
         type: "error",

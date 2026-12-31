@@ -73,6 +73,7 @@ interface AppStore {
   sidebarCollapsed: boolean;
   tasks: Record<string, TaskProgressEvent>;
   statuses: Record<string, InstanceStatusEvent>;
+  statusesByAccount: Record<string, Record<string, InstanceStatusEvent>>;
   logs: Record<string, InstanceLogEvent[]>;
   toasts: ToastItem[];
 
@@ -113,6 +114,7 @@ export const useAppStore = create<AppStore>((set) => ({
   sidebarCollapsed: localStorage.getItem("supex_sidebar_collapsed") === "true",
   tasks: {},
   statuses: {},
+  statusesByAccount: {},
   logs: {},
   toasts: [],
 
@@ -185,9 +187,20 @@ export const useAppStore = create<AppStore>((set) => ({
     }),
 
   setInstanceStatus: (evt) =>
-    set((state) => ({
-      statuses: { ...state.statuses, [evt.instanceId]: evt },
-    })),
+    set((state) => {
+      const accKey = evt.accountId || "__global__";
+      const prevInst = state.statusesByAccount[evt.instanceId] ?? {};
+      return {
+        statuses: { ...state.statuses, [evt.instanceId]: evt },
+        statusesByAccount: {
+          ...state.statusesByAccount,
+          [evt.instanceId]: {
+            ...prevInst,
+            [accKey]: evt,
+          },
+        },
+      };
+    }),
 
   appendLog: (evt) =>
     set((state) => {

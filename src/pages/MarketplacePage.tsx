@@ -585,14 +585,14 @@ export function MarketplacePage() {
                       </div>
 
                       <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06] text-[11px] text-zinc-400">
-                        <div className="flex items-center gap-2.5 font-mono">
-                          <span className="inline-flex items-center gap-1 text-zinc-200">
-                            <Download className="w-3 h-3 text-zinc-400" />
+                        <div className="flex items-center gap-2.5 font-mono min-w-0">
+                          <span className="inline-flex items-center gap-1 text-zinc-200 whitespace-nowrap shrink-0">
+                            <Download className="w-3 h-3 text-zinc-400 shrink-0" />
                             {formatDownloads(proj.downloads)}
                           </span>
                           {proj.dateModified && (
-                            <span className="inline-flex items-center gap-1 text-zinc-500">
-                              <Clock className="w-3 h-3" />
+                            <span className="inline-flex items-center gap-1 text-zinc-500 whitespace-nowrap shrink-0">
+                              <Clock className="w-3 h-3 shrink-0" />
                               {formatRelativeDate(proj.dateModified)}
                             </span>
                           )}

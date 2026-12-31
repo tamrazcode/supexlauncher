@@ -304,6 +304,7 @@ export interface InstanceLogEvent {
 
 export interface InstanceStatusEvent {
   instanceId: string;
+  accountId?: string | null;
   status: "preparing" | "downloading" | "launching" | "running" | "exited" | "crashed" | string;
   exitCode: number | null;
   message: string | null;

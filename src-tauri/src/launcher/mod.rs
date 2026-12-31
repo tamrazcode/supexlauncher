@@ -39,6 +39,7 @@ pub struct InstanceLogEvent {
 #[serde(rename_all = "camelCase")]
 pub struct InstanceStatusEvent {
     pub instance_id: String,
+    pub account_id: Option<String>,
     pub status: String, // "preparing" | "downloading" | "launching" | "running" | "exited" | "crashed"
     pub exit_code: Option<i32>,
     pub message: Option<String>,
@@ -54,6 +55,7 @@ pub struct ProcessStats {
 }
 
 struct RunningEntry {
+    account_id: Option<String>,
     kill_tx: Option<oneshot::Sender<()>>,
     pid: Option<u32>,
     started_at: Instant,
@@ -61,7 +63,7 @@ struct RunningEntry {
 
 #[derive(Clone, Default)]
 pub struct ProcessRegistry {
-    running: Arc<Mutex<HashMap<String, RunningEntry>>>,
+    running: Arc<Mutex<HashMap<String, Vec<RunningEntry>>>>,
 }
 
 impl ProcessRegistry {
@@ -71,12 +73,22 @@ impl ProcessRegistry {
 
     pub fn is_running(&self, instance_id: &str) -> bool {
         let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
-        map.contains_key(instance_id)
+        map.get(instance_id).map(|v| !v.is_empty()).unwrap_or(false)
+    }
+
+    pub fn is_running_for_account(&self, instance_id: &str, account_id: Option<&str>) -> bool {
+        let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
+        map.get(instance_id)
+            .map(|list| list.iter().any(|e| e.account_id.as_deref() == account_id))
+            .unwrap_or(false)
     }
 
     pub fn list_running(&self) -> Vec<String> {
         let map = self.running.lock().expect("ProcessRegistry mutex poisoned");
-        map.keys().cloned().collect()
+        map.iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 
     pub(crate) fn register_external(
@@ -85,29 +97,35 @@ impl ProcessRegistry {
         pid: Option<u32>,
         kill_tx: oneshot::Sender<()>,
     ) {
-        self.insert(instance_id, pid, kill_tx);
+        self.insert_for_account(instance_id, None, pid, kill_tx);
     }
 
     pub(crate) fn unregister_external(&self, instance_id: &str) {
-        self.remove(instance_id);
+        self.remove_for_account(instance_id, None);
     }
 
-    fn insert(&self, instance_id: String, pid: Option<u32>, kill_tx: oneshot::Sender<()>) {
+    fn insert_for_account(
+        &self,
+        instance_id: String,
+        account_id: Option<String>,
+        pid: Option<u32>,
+        kill_tx: oneshot::Sender<()>,
+    ) {
         let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
-        map.insert(
-            instance_id,
-            RunningEntry {
-                kill_tx: Some(kill_tx),
-                pid,
-                started_at: Instant::now(),
-            },
-        );
+        let list = map.entry(instance_id).or_default();
+        list.retain(|e| e.account_id != account_id);
+        list.push(RunningEntry {
+            account_id,
+            kill_tx: Some(kill_tx),
+            pid,
+            started_at: Instant::now(),
+        });
     }
 
     pub fn get_stats(&self, instance_id: &str) -> Option<ProcessStats> {
         let (pid, uptime_secs) = {
             let map = self.running.lock().ok()?;
-            let entry = map.get(instance_id)?;
+            let entry = map.get(instance_id)?.last()?;
             (entry.pid?, entry.started_at.elapsed().as_secs())
         };
         let mut sys = sysinfo::System::new();
@@ -122,20 +140,37 @@ impl ProcessRegistry {
         })
     }
 
-    fn remove(&self, instance_id: &str) {
+    fn remove_for_account(&self, instance_id: &str, account_id: Option<&str>) {
         let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
-        map.remove(instance_id);
+        if let Some(list) = map.get_mut(instance_id) {
+            list.retain(|e| e.account_id.as_deref() != account_id);
+            if list.is_empty() {
+                map.remove(instance_id);
+            }
+        }
     }
 
-    pub fn kill(&self, instance_id: &str) -> AppResult<()> {
+    pub fn kill(&self, instance_id: &str, account_id: Option<&str>) -> AppResult<()> {
         let mut map = self.running.lock().expect("ProcessRegistry mutex poisoned");
-        let entry = map.get_mut(instance_id).ok_or_else(|| {
+        let list = map.get_mut(instance_id).ok_or_else(|| {
             AppError::NotFound(format!("Instance {} is not running", instance_id))
         })?;
-        if let Some(tx) = entry.kill_tx.take() {
-            let _ = tx.send(());
+        let mut killed = false;
+        for entry in list.iter_mut() {
+            if account_id.is_none() || entry.account_id.as_deref() == account_id {
+                if let Some(tx) = entry.kill_tx.take() {
+                    let _ = tx.send(());
+                    killed = true;
+                }
+            }
         }
-        let _ = entry.pid;
+        if !killed && account_id.is_some() {
+            if let Some(entry) = list.last_mut() {
+                if let Some(tx) = entry.kill_tx.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -147,10 +182,22 @@ pub fn emit_status(
     exit_code: Option<i32>,
     message: Option<String>,
 ) {
+    emit_status_for_account(app, instance_id, None, status, exit_code, message);
+}
+
+pub fn emit_status_for_account(
+    app: &AppHandle,
+    instance_id: &str,
+    account_id: Option<String>,
+    status: &str,
+    exit_code: Option<i32>,
+    message: Option<String>,
+) {
     let _ = app.emit(
         "instance://status",
         InstanceStatusEvent {
             instance_id: instance_id.to_string(),
+            account_id,
             status: status.to_string(),
             exit_code,
             message,
@@ -333,14 +380,13 @@ pub async fn launch_instance(
     account_id_override: Option<String>,
     quick_play_server_override: Option<String>,
 ) -> AppResult<()> {
-    if registry.is_running(&instance_id) {
-        return Err(AppError::Launch("Instance is already running".into()));
-    }
-
     let instance: Instance = instances::get_instance(&db, &paths, &instance_id)?
         .ok_or_else(|| AppError::NotFound(format!("Instance {} not found", instance_id)))?;
 
     if crate::servers::is_server_loader(&instance.loader_type) {
+        if registry.is_running(&instance_id) {
+            return Err(AppError::Launch("Server is already running".into()));
+        }
         return crate::servers::launch_server_instance(
             app, db, paths, downloader, registry, instance,
         )
@@ -361,7 +407,14 @@ pub async fn launch_instance(
         })?
     };
 
-    emit_status(&app, &instance_id, "preparing", None, None);
+    if registry.is_running_for_account(&instance_id, Some(&account.id)) {
+        return Err(AppError::Launch(
+            "Этот инстанс уже запущен под выбранным аккаунтом".into(),
+        ));
+    }
+
+    let active_acc_id = Some(account.id.clone());
+    emit_status_for_account(&app, &instance_id, active_acc_id.clone(), "preparing", None, None);
     emit_log(
         &app,
         &instance_id,
@@ -877,11 +930,11 @@ pub async fn launch_instance(
     let stderr = child.stderr.take();
     let (kill_tx, mut kill_rx) = oneshot::channel::<()>();
 
-    registry.insert(instance_id.clone(), pid, kill_tx);
+    registry.insert_for_account(instance_id.clone(), active_acc_id.clone(), pid, kill_tx);
     let history_id = instances::record_launch_start(&db, &instance_id, Some(&account.id))?;
     let started = Instant::now();
 
-    emit_status(&app, &instance_id, "running", None, None);
+    emit_status_for_account(&app, &instance_id, active_acc_id.clone(), "running", None, None);
     let rpc_enabled = settings.discord_rpc_enabled;
     if rpc_enabled {
         crate::discord::set_playing_activity(
@@ -936,8 +989,8 @@ pub async fn launch_instance(
             }
         };
 
-        registry_clone.remove(&inst_id);
-        if rpc_enabled {
+        registry_clone.remove_for_account(&inst_id, active_acc_id.as_deref());
+        if rpc_enabled && !registry_clone.is_running(&inst_id) {
             crate::discord::clear_activity();
         }
         let elapsed = started.elapsed().as_secs() as i64;
@@ -947,6 +1000,14 @@ pub async fn launch_instance(
             Some(0) => "exited",
             _ => "crashed",
         };
+        emit_status_for_account(
+            &app_clone,
+            &inst_id,
+            active_acc_id.clone(),
+            status_label,
+            exit_code,
+            None,
+        );
         emit_log(
             &app_clone,
             &inst_id,

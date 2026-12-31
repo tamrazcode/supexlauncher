@@ -321,9 +321,13 @@ pub async fn apply_saved_skin(
 }
 
 #[tauri::command]
-pub fn list_all_screenshots(state: State<'_, AppState>) -> AppResult<Vec<GlobalScreenshotInfo>> {
+pub async fn list_all_screenshots(
+    state: State<'_, AppState>,
+) -> AppResult<Vec<GlobalScreenshotInfo>> {
     let insts = instances::list_instances(&state.db, &state.paths)?;
-    worlds::list_all_screenshots(&insts)
+    tokio::task::spawn_blocking(move || worlds::list_all_screenshots(&insts))
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))?
 }
 
 #[tauri::command]
@@ -724,8 +728,10 @@ pub fn clone_instance(
 }
 
 #[tauri::command]
-pub fn scan_external_launchers() -> Vec<DetectedExternalInstance> {
-    import::scan_external_launchers()
+pub async fn scan_external_launchers() -> Vec<DetectedExternalInstance> {
+    tokio::task::spawn_blocking(import::scan_external_launchers)
+        .await
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -806,11 +812,15 @@ pub fn set_mods_enabled_batch(
 }
 
 #[tauri::command]
-pub fn get_instance_process_stats(
+pub async fn get_instance_process_stats(
     state: State<'_, AppState>,
     instance_id: String,
-) -> Option<ProcessStats> {
-    state.processes.get_stats(&instance_id)
+) -> AppResult<Option<ProcessStats>> {
+    let procs = state.processes.clone();
+    Ok(tokio::task::spawn_blocking(move || procs.get_stats(&instance_id))
+        .await
+        .ok()
+        .flatten())
 }
 
 // ─── Launch & Tasks ───────────────────────────────────────────────────────────
@@ -861,8 +871,12 @@ pub async fn launch_instance(
 }
 
 #[tauri::command]
-pub fn kill_instance(state: State<'_, AppState>, instance_id: String) -> AppResult<()> {
-    state.processes.kill(&instance_id)
+pub fn kill_instance(
+    state: State<'_, AppState>,
+    instance_id: String,
+    account_id: Option<String>,
+) -> AppResult<()> {
+    state.processes.kill(&instance_id, account_id.as_deref())
 }
 
 #[tauri::command]
@@ -927,13 +941,15 @@ pub async fn fetch_loader_versions(
 }
 
 #[tauri::command]
-pub fn list_instance_resources(
+pub async fn list_instance_resources(
     state: State<'_, AppState>,
     instance_id: String,
     kind: ResourceKind,
 ) -> AppResult<Vec<InstalledResource>> {
     let dir = instances::instance_dir(&state.paths, &instance_id);
-    storage::list_instance_resources(&dir, kind)
+    tokio::task::spawn_blocking(move || storage::list_instance_resources(&dir, kind))
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))?
 }
 
 /// Resolves a world folder name against the instance's `saves/` directory.
@@ -1304,12 +1320,14 @@ pub fn delete_instance_world(
 }
 
 #[tauri::command]
-pub fn list_instance_screenshots(
+pub async fn list_instance_screenshots(
     state: State<'_, AppState>,
     instance_id: String,
 ) -> AppResult<Vec<ScreenshotInfo>> {
     let dir = instances::instance_dir(&state.paths, &instance_id);
-    worlds::list_screenshots(&dir)
+    tokio::task::spawn_blocking(move || worlds::list_screenshots(&dir))
+        .await
+        .map_err(|e| AppError::Other(e.to_string()))?
 }
 
 #[tauri::command]

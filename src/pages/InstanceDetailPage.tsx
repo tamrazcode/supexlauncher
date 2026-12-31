@@ -82,6 +82,7 @@ export function InstanceDetailPage() {
     (s) => s.setMarketplaceTargetWorld
   );
   const statuses = useAppStore((s) => s.statuses);
+  const statusesByAccount = useAppStore((s) => s.statusesByAccount);
   const logs = useAppStore((s) =>
     selectedId ? s.logs[selectedId] ?? EMPTY_LOGS : EMPTY_LOGS
   );
@@ -100,6 +101,13 @@ export function InstanceDetailPage() {
     queryKey: ["java-runtimes"],
     queryFn: () => api.listJavaRuntimes(),
   });
+
+  const accountsQuery = useQuery({
+    queryKey: ["accounts"],
+    queryFn: () => api.listAccounts(),
+  });
+  const activeAccount =
+    accountsQuery.data?.find((a) => a.isActive) ?? accountsQuery.data?.[0] ?? null;
 
   const inst = instanceQuery.data;
 
@@ -439,7 +447,10 @@ export function InstanceDetailPage() {
     );
   }
 
-  const st = statuses[inst.id]?.status;
+  const activeAccKey = activeAccount?.id || "__global__";
+  const st = isServer
+    ? statuses[inst.id]?.status
+    : statusesByAccount[inst.id]?.[activeAccKey]?.status;
   const busy =
     st === "preparing" ||
     st === "downloading" ||
@@ -449,7 +460,7 @@ export function InstanceDetailPage() {
   const handleLaunch = async () => {
     try {
       setDetailTab("console");
-      await api.launchInstance(inst.id);
+      await api.launchInstance(inst.id, activeAccount?.id ?? null);
     } catch (e) {
       showToast("error", formatError(e));
     }
@@ -457,7 +468,7 @@ export function InstanceDetailPage() {
 
   const handleKill = async () => {
     try {
-      await api.killInstance(inst.id);
+      await api.killInstance(inst.id, isServer ? null : activeAccount?.id ?? null);
     } catch (e) {
       showToast("error", formatError(e));
     }

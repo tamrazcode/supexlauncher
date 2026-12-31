@@ -191,7 +191,11 @@ export const api = {
       accountId: accountId ?? null,
       quickPlayServer: quickPlayServer ?? null,
     }),
-  killInstance: (instanceId: string) => invoke<void>("kill_instance", { instanceId }),
+  killInstance: (instanceId: string, accountId?: string | null) =>
+    invoke<void>("kill_instance", {
+      instanceId,
+      accountId: accountId ?? null,
+    }),
   getRunningInstances: () => invoke<string[]>("get_running_instances"),
   cancelTask: (taskId: string) => invoke<boolean>("cancel_task", { taskId }),
 
