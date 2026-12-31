@@ -43,6 +43,7 @@ export function RichMarkdown({ content, format, className = "" }: RichMarkdownPr
     <div
       onClick={handleClick}
       className={`prose-obsidian ${className}`}
+      data-no-i18n="true"
       dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
     />
   );

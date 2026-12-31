@@ -13,6 +13,8 @@ import { AccountsPage } from "./pages/AccountsPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { CreateInstanceModal } from "./components/CreateInstanceModal";
 import { SetupWizardModal } from "./components/SetupWizardModal";
+import { normalizeLocale } from "./i18n";
+import { setDomLocale } from "./i18n/domTranslator";
 
 export function App() {
   const [wizardDismissed, setWizardDismissed] = useState(false);
@@ -24,6 +26,7 @@ export function App() {
   const setPage = useAppStore((s) => s.setPage);
   const setCreateModalOpen = useAppStore((s) => s.setCreateModalOpen);
   const setLocale = useAppStore((s) => s.setLocale);
+  const locale = useAppStore((s) => s.locale);
   const upsertTask = useAppStore((s) => s.upsertTask);
   const appendLog = useAppStore((s) => s.appendLog);
   const setInstanceStatus = useAppStore((s) => s.setInstanceStatus);
@@ -33,7 +36,7 @@ export function App() {
   useEffect(() => {
     api
       .getAppSettings()
-      .then((s) => setLocale(s.locale === "en" ? "en" : "ru"))
+      .then((s) => setLocale(normalizeLocale(s.locale)))
       .catch(() => {});
 
     let unlistenTask: (() => void) | undefined;
@@ -57,6 +60,12 @@ export function App() {
       unlistenStatus?.();
     };
   }, [appendLog, queryClient, setInstanceStatus, setLocale, upsertTask]);
+
+  // Translate the whole DOM (text, templates, placeholders/tooltips) and keep
+  // watching for new nodes. Components read `getDict` for the few legacy keys.
+  useEffect(() => {
+    setDomLocale(locale);
+  }, [locale]);
 
   // Native desktop feel: block browser context menu & browser shortcuts (F5, Ctrl+R, Ctrl+P, Ctrl+S, Alt+Arrows)
   useEffect(() => {

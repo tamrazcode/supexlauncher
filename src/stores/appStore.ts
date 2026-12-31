@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { Locale } from "../i18n";
 import type {
   InstanceLogEvent,
   InstanceStatusEvent,
@@ -66,7 +67,7 @@ interface AppStore {
   marketplaceTargetWorld: string;
   detailTab: DetailTabId;
   createModalOpen: boolean;
-  locale: "ru" | "en";
+  locale: Locale;
   sidebarCollapsed: boolean;
   tasks: Record<string, TaskProgressEvent>;
   statuses: Record<string, InstanceStatusEvent>;
@@ -82,7 +83,7 @@ interface AppStore {
   clearMarketplacePreset: () => void;
   setDetailTab: (tab: DetailTabId) => void;
   setCreateModalOpen: (open: boolean) => void;
-  setLocale: (locale: "ru" | "en") => void;
+  setLocale: (locale: Locale) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   upsertTask: (evt: TaskProgressEvent) => void;
   dismissTask: (taskId: string) => void;
@@ -104,7 +105,7 @@ export const useAppStore = create<AppStore>((set) => ({
   marketplaceTargetWorld: "",
   detailTab: "overview",
   createModalOpen: false,
-  locale: "ru",
+  locale: "en",
   sidebarCollapsed: localStorage.getItem("supex_sidebar_collapsed") === "true",
   tasks: {},
   statuses: {},

@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { api, formatError } from "../lib/tauri";
 import { useAppStore } from "../stores/appStore";
-import { getDict } from "../i18n";
+import { getDict, LOCALES, normalizeLocale } from "../i18n";
 import { CustomSelect } from "../components/ui/CustomSelect";
 import { Switch } from "../components/ui/Switch";
 import { JavaMemorySelector, type MemoryMode } from "../components/JavaMemorySelector";
@@ -113,7 +113,7 @@ export function SettingsPage() {
     onSuccess: (saved) => {
       setSavedSettings(saved);
       queryClient.setQueryData(["app-settings"], saved);
-      setLocale(saved.locale === "en" ? "en" : "ru");
+      setLocale(normalizeLocale(saved.locale));
       pushToast({ type: "success", title: t.detail.saved });
     },
     onError: (e) =>
@@ -423,14 +423,11 @@ export function SettingsPage() {
                     {t.settings.language}
                   </label>
                   <CustomSelect
-                    value={draft.locale}
-                    onChange={(loc) => setDraft({ ...draft, locale: loc })}
-                    options={[
-                      { value: "ru", label: "Русский" },
-                      { value: "en", label: "English" },
-                    ]}
-                    className="w-full"
-                  />
+                  value={draft.locale}
+                  onChange={(loc) => setDraft({ ...draft, locale: loc })}
+                  options={LOCALES.map((l) => ({ value: l.id, label: l.label }))}
+                  className="w-full"
+                />
                 </div>
 
                 <div>

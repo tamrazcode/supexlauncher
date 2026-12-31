@@ -5,6 +5,7 @@ pub mod db;
 pub mod diagnostics;
 pub mod downloader;
 pub mod error;
+pub mod i18n;
 pub mod instances;
 pub mod java;
 pub mod launcher;
@@ -63,12 +64,18 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             let handle = app.handle();
-            let show_item = MenuItem::with_id(handle, "tray_show", "Показать лаунчер", true, None::<&str>)?;
-            let hide_item = MenuItem::with_id(handle, "tray_hide", "Скрыть в трей", true, None::<&str>)?;
+            let app_state = app.state::<AppState>();
+            let locale = app_state
+                .db
+                .load_app_settings(&app_state.paths.root)
+                .map(|s| s.locale)
+                .unwrap_or_else(|_| "en".to_string());
+            let tr = |key: &str| i18n::tray(&locale, key);
+            let show_item = MenuItem::with_id(handle, "tray_show", tr("tray_show"), true, None::<&str>)?;
+            let hide_item = MenuItem::with_id(handle, "tray_hide", tr("tray_hide"), true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(handle)?;
 
             // Dynamic Instances submenu
-            let app_state = app.state::<AppState>();
             let inst_list = instances::list_instances(&app_state.db, &app_state.paths).unwrap_or_default();
             let mut inst_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
             for inst in inst_list.iter().take(12) {
@@ -88,21 +95,21 @@ pub fn run() {
                 .map(|m| m as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
                 .collect();
             let instances_submenu = if inst_refs.is_empty() {
-                let empty_item = MenuItem::with_id(handle, "tray_no_inst", "Нет сборок", false, None::<&str>)?;
-                Submenu::with_items(handle, "Инстансы", true, &[&empty_item])?
+                let empty_item = MenuItem::with_id(handle, "tray_no_inst", tr("tray_no_inst"), false, None::<&str>)?;
+                Submenu::with_items(handle, tr("tray_instances"), true, &[&empty_item])?
             } else {
-                Submenu::with_items(handle, "Инстансы", true, &inst_refs)?
+                Submenu::with_items(handle, tr("tray_instances"), true, &inst_refs)?
             };
 
-            let marketplace_item = MenuItem::with_id(handle, "tray_marketplace", "Маркетплейс", true, None::<&str>)?;
-            let lan_item = MenuItem::with_id(handle, "tray_lan", "Сетевая игра / LAN", true, None::<&str>)?;
-            let settings_item = MenuItem::with_id(handle, "tray_settings", "Настройки", true, None::<&str>)?;
+            let marketplace_item = MenuItem::with_id(handle, "tray_marketplace", tr("tray_marketplace"), true, None::<&str>)?;
+            let lan_item = MenuItem::with_id(handle, "tray_lan", tr("tray_lan"), true, None::<&str>)?;
+            let settings_item = MenuItem::with_id(handle, "tray_settings", tr("tray_settings"), true, None::<&str>)?;
             let sep2 = PredefinedMenuItem::separator(handle)?;
-            let updates_item = MenuItem::with_id(handle, "tray_updates", "Проверить обновления", true, None::<&str>)?;
-            let data_dir_item = MenuItem::with_id(handle, "tray_data_dir", "Открыть папку данных", true, None::<&str>)?;
+            let updates_item = MenuItem::with_id(handle, "tray_updates", tr("tray_updates"), true, None::<&str>)?;
+            let data_dir_item = MenuItem::with_id(handle, "tray_data_dir", tr("tray_data_dir"), true, None::<&str>)?;
             let sep3 = PredefinedMenuItem::separator(handle)?;
-            let restart_item = MenuItem::with_id(handle, "tray_restart", "Перезапуск", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(handle, "tray_quit", "Выход", true, None::<&str>)?;
+            let restart_item = MenuItem::with_id(handle, "tray_restart", tr("tray_restart"), true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(handle, "tray_quit", tr("tray_quit"), true, None::<&str>)?;
 
             let tray_menu = Menu::with_items(
                 handle,

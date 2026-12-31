@@ -212,15 +212,15 @@ mod tests {
 
         let defaults = db.load_app_settings(dir.path()).unwrap();
         assert_eq!(defaults.max_concurrent_downloads, 12);
-        assert_eq!(defaults.locale, "ru");
+    assert_eq!(defaults.locale, "en");
 
         let mut updated = defaults.clone();
         updated.default_max_memory_mb = 6144;
-        updated.locale = "en".to_string();
+    updated.locale = "ru".to_string();
         db.save_app_settings(&updated).unwrap();
 
         let loaded = db.load_app_settings(dir.path()).unwrap();
         assert_eq!(loaded.default_max_memory_mb, 6144);
-        assert_eq!(loaded.locale, "en");
+    assert_eq!(loaded.locale, "ru");
     }
 }

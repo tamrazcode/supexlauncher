@@ -176,6 +176,7 @@ export function LogConsole({ instanceId }: LogConsoleProps) {
       {/* Virtualized log list */}
       <div
         ref={parentRef}
+        data-no-i18n="true"
         className="flex-1 overflow-auto font-mono text-xs p-3 select-text"
       >
         {filtered.length === 0 ? (

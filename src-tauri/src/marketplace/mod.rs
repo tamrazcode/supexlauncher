@@ -182,6 +182,9 @@ struct MrSearchHit {
     icon_url: Option<String>,
     #[serde(default)]
     featured_gallery: Option<String>,
+    /// Search API also returns unfeatured gallery URLs; use them when there is no featured image.
+    #[serde(default)]
+    gallery: Vec<String>,
     downloads: u64,
     #[serde(default)]
     categories: Vec<String>,
@@ -283,6 +286,10 @@ pub async fn search_modrinth(
         .hits
         .into_iter()
         .map(|h| {
+            let featured_gallery = h
+                .featured_gallery
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| h.gallery.first().cloned());
             let web_seg = match h.project_type.as_str() {
                 "modpack" => "modpack",
                 "resourcepack" => "resourcepack",
@@ -300,7 +307,7 @@ pub async fn search_modrinth(
                 description: h.description,
                 author: h.author,
                 icon_url: h.icon_url,
-                featured_gallery: h.featured_gallery,
+                featured_gallery,
                 downloads: h.downloads,
                 categories: h.categories,
                 versions: h.versions,

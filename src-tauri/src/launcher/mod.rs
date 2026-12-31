@@ -234,6 +234,30 @@ fn substitute_placeholders(arg: &str, vars: &HashMap<&str, String>) -> String {
     out
 }
 
+/// Forge and NeoForge put `-DignoreList=client-extra,${version_name}.jar` in their
+/// version JSON. `version_name` is the loader id here, so the vanilla client jar
+/// would stay on the module path as a second automatic module and cause a split
+/// package (`ResolutionException`). Always add the real vanilla jar file name.
+fn with_vanilla_client_in_ignore_list(arg: &str, vanilla_jar_name: &str) -> String {
+    if vanilla_jar_name.is_empty() {
+        return arg.to_string();
+    }
+    let Some(list) = arg.strip_prefix("-DignoreList=") else {
+        return arg.to_string();
+    };
+    if list
+        .split(',')
+        .any(|entry| entry.trim().eq_ignore_ascii_case(vanilla_jar_name))
+    {
+        return arg.to_string();
+    }
+    if list.trim().is_empty() {
+        format!("-DignoreList={}", vanilla_jar_name)
+    } else {
+        format!("{},{}", arg, vanilla_jar_name)
+    }
+}
+
 pub fn build_classpath_string(entries: &[PathBuf]) -> String {
     let sep = if cfg!(windows) { ";" } else { ":" };
     entries
@@ -509,6 +533,10 @@ pub async fn launch_instance(
     extract_natives_safe(&resolved_libs.natives, &natives_dir)?;
 
     // 7. Build classpath (libraries + client jar)
+    let vanilla_client_jar_name = client_jar_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default();
     let mut classpath_entries = resolved_libs.classpath;
     classpath_entries.push(client_jar_path);
     let classpath_str = build_classpath_string(&classpath_entries);
@@ -627,7 +655,11 @@ pub async fn launch_instance(
     if let Some(arguments) = &version_json.arguments {
         let jvm_args = versions::collect_arguments(&arguments.jvm, &rule_ctx);
         for a in jvm_args {
-            final_args.push(substitute_placeholders(&a, &vars));
+            let substituted = substitute_placeholders(&a, &vars);
+            final_args.push(with_vanilla_client_in_ignore_list(
+                &substituted,
+                &vanilla_client_jar_name,
+            ));
         }
         final_args.push(version_json.main_class.clone());
 
@@ -853,5 +885,41 @@ mod tests {
         assert_eq!(detect_log_level("[12:00:00] [main/WARN]: Low memory", "stdout"), "WARN");
         assert_eq!(detect_log_level("[12:00:00] [main/ERROR]: Crash!", "stdout"), "ERROR");
         assert_eq!(detect_log_level("java.lang.OutOfMemoryError: Java heap", "stderr"), "FATAL");
+    }
+
+    #[test]
+    fn adds_vanilla_client_to_forge_and_neoforge_ignore_list() {
+        let neoforge = "-DignoreList=client-extra,neoforge-21.1.268.jar";
+        assert_eq!(
+            with_vanilla_client_in_ignore_list(neoforge, "1.21.1.jar"),
+            "-DignoreList=client-extra,neoforge-21.1.268.jar,1.21.1.jar"
+        );
+        let forge = "-DignoreList=client-extra,1.20.1-forge-47.4.0.jar";
+        assert_eq!(
+            with_vanilla_client_in_ignore_list(forge, "1.20.1.jar"),
+            "-DignoreList=client-extra,1.20.1-forge-47.4.0.jar,1.20.1.jar"
+        );
+    }
+
+    #[test]
+    fn ignore_list_fix_is_idempotent_and_does_not_touch_other_args() {
+        let already = "-DignoreList=client-extra,1.21.1.jar,neoforge-21.1.268.jar";
+        assert_eq!(
+            with_vanilla_client_in_ignore_list(already, "1.21.1.jar"),
+            already
+        );
+        let empty = "-DignoreList=";
+        assert_eq!(
+            with_vanilla_client_in_ignore_list(empty, "1.19.2.jar"),
+            "-DignoreList=1.19.2.jar"
+        );
+        assert_eq!(
+            with_vanilla_client_in_ignore_list("--version neoforge-21.1.268", "1.21.1.jar"),
+            "--version neoforge-21.1.268"
+        );
+        assert_eq!(
+            with_vanilla_client_in_ignore_list("-DignoreList=client-extra", ""),
+            "-DignoreList=client-extra"
+        );
     }
 }

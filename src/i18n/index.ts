@@ -1,6 +1,132 @@
-export type Locale = "ru" | "en";
+import en from "./locales/en.json";
+import es from "./locales/es.json";
+import de from "./locales/de.json";
+import fr from "./locales/fr.json";
+import it from "./locales/it.json";
+import ptBR from "./locales/pt-BR.json";
+import pl from "./locales/pl.json";
+import uk from "./locales/uk.json";
+import tr from "./locales/tr.json";
+import zhCN from "./locales/zh-CN.json";
+import ja from "./locales/ja.json";
+import ko from "./locales/ko.json";
 
-const ru = {
+/** Order is part of the product standard: English first (default), Russian second. */
+export const LOCALES = [
+  { id: "en", label: "English" },
+  { id: "ru", label: "Русский" },
+  { id: "es", label: "Español" },
+  { id: "de", label: "Deutsch" },
+  { id: "fr", label: "Français" },
+  { id: "it", label: "Italiano" },
+  { id: "pt-BR", label: "Português (Brasil)" },
+  { id: "pl", label: "Polski" },
+  { id: "uk", label: "Українська" },
+  { id: "tr", label: "Türkçe" },
+  { id: "zh-CN", label: "简体中文" },
+  { id: "ja", label: "日本語" },
+  { id: "ko", label: "한국어" },
+] as const;
+
+export type Locale = (typeof LOCALES)[number]["id"];
+export const DEFAULT_LOCALE: Locale = "en";
+
+export function isLocale(value: unknown): value is Locale {
+  return typeof value === "string" && LOCALES.some((l) => l.id === value);
+}
+
+export function normalizeLocale(value: unknown): Locale {
+  return isLocale(value) ? value : DEFAULT_LOCALE;
+}
+
+const DICTIONARIES: Record<Exclude<Locale, "ru">, Record<string, string>> = {
+  en,
+  es,
+  de,
+  fr,
+  it,
+  "pt-BR": ptBR,
+  pl,
+  uk,
+  tr,
+  "zh-CN": zhCN,
+  ja,
+  ko,
+};
+
+type TemplateEntry = {
+  re: RegExp;
+  values: number[];
+  template: string;
+};
+
+const templateCache = new Map<string, TemplateEntry[]>();
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildTemplate(key: string, template: string): TemplateEntry {
+  const parts = key.split(/(\{\d+\})/g);
+  let regex = "^";
+  const values: number[] = [];
+  for (const part of parts) {
+    const placeholder = /^\{(\d+)\}$/.exec(part);
+    if (placeholder) {
+      regex += "(.+?)";
+      values.push(Number(placeholder[1]));
+    } else {
+      regex += escapeRegex(part);
+    }
+  }
+  regex += "$";
+  return { re: new RegExp(regex, "s"), values, template };
+}
+
+function getTemplates(locale: Exclude<Locale, "ru">): TemplateEntry[] {
+  let list = templateCache.get(locale);
+  if (list) return list;
+  const dict = DICTIONARIES[locale];
+  list = Object.keys(dict)
+    .filter((key) => /\{\d+\}/.test(key))
+    .map((key) => buildTemplate(key, dict[key]))
+    .sort((a, b) => b.template.length - a.template.length);
+  templateCache.set(locale, list);
+  return list;
+}
+
+function fillTemplate(entry: TemplateEntry, captures: string[]): string {
+  const used = new Map<number, number>();
+  return entry.template.replace(/\{(\d+)\}/g, (match, rawIndex: string) => {
+    const index = Number(rawIndex);
+    const from = used.get(index) ?? 0;
+    const pos = entry.values.indexOf(index, from);
+    if (pos < 0) return match;
+    used.set(index, pos + 1);
+    return captures[pos] ?? match;
+  });
+}
+
+/**
+ * Translates a Russian UI string (exact match or template with `{0}` slots).
+ * Unknown strings and the Russian locale are returned unchanged.
+ */
+export function translateString(source: string, locale: string): string {
+  if (!source) return source;
+  const normalized = normalizeLocale(locale);
+  if (normalized === "ru") return source;
+  const dict = DICTIONARIES[normalized];
+  const exact = dict[source];
+  if (exact !== undefined) return exact;
+  if (!source.includes(" ")) return source;
+  for (const entry of getTemplates(normalized)) {
+    const match = entry.re.exec(source);
+    if (match) return fillTemplate(entry, match.slice(1));
+  }
+  return source;
+}
+
+const legacyRu = {
   appTitle: "Supex",
   nav: {
     instances: "Инстансы",
@@ -13,7 +139,8 @@ const ru = {
     newInstance: "Новый инстанс",
     searchPlaceholder: "Поиск сборок...",
     emptyTitle: "Сборок пока нет",
-    emptyDesc: "Создайте первый инстанс Minecraft (например, 1.21.4 или 1.12.2) и запустите игру в один клик.",
+    emptyDesc:
+      "Создайте первый инстанс Minecraft (например, 1.21.4 или 1.12.2) и запустите игру в один клик.",
     play: "Играть",
     stop: "Остановить",
     running: "Запущено",
@@ -58,7 +185,8 @@ const ru = {
   },
   accounts: {
     title: "Аккаунты",
-    subtitle: "Управление профилями Minecraft (Microsoft и Yggdrasil будут добавлены в Фазе 2)",
+    subtitle:
+      "Управление профилями Minecraft (Microsoft и Yggdrasil будут добавлены в Фазе 2)",
     addOffline: "Добавить оффлайн-аккаунт",
     username: "Никнейм",
     usernamePlaceholder: "Steve",
@@ -95,103 +223,30 @@ const ru = {
   },
 };
 
-const en: typeof ru = {
-  appTitle: "Supex",
-  nav: {
-    instances: "Instances",
-    accounts: "Accounts",
-    settings: "Settings",
-  },
-  instances: {
-    title: "Instances",
-    subtitle: "Isolated Minecraft profiles",
-    newInstance: "New Instance",
-    searchPlaceholder: "Search instances...",
-    emptyTitle: "No instances yet",
-    emptyDesc: "Create your first Minecraft instance (e.g. 1.21.4 or 1.12.2) and launch in one click.",
-    play: "Play",
-    stop: "Stop",
-    running: "Running",
-    preparing: "Preparing...",
-    downloading: "Downloading...",
-    launching: "Launching...",
-    crashed: "Crashed",
-    playtime: "Playtime",
-    neverPlayed: "Never played",
-    openFolder: "Open Folder",
-    deleteConfirm: "Delete this instance and all of its files permanently?",
-  },
-  createModal: {
-    title: "Create Instance",
-    name: "Name",
-    namePlaceholder: "e.g. Vanilla 1.21",
-    group: "Group (optional)",
-    groupPlaceholder: "Survival, Testing...",
-    version: "Minecraft Version",
-    searchVersion: "Search versions...",
-    releases: "Releases",
-    snapshots: "Snapshots",
-    oldBeta: "Beta",
-    oldAlpha: "Alpha",
-    memory: "Max RAM (MB)",
-    recommendedJava: "Recommended Java",
-    create: "Create",
-    cancel: "Cancel",
-  },
-  detail: {
-    back: "Back to Instances",
-    overview: "Overview",
-    console: "Console",
-    settings: "Settings",
-    save: "Save Changes",
-    saved: "Saved",
-    deleteInstance: "Delete Instance",
-    javaAuto: "Auto-select for Minecraft version",
-    jvmArgs: "Extra JVM arguments (space-separated)",
-    windowSize: "Window size (optional)",
-    fullscreen: "Fullscreen",
-  },
-  accounts: {
-    title: "Accounts",
-    subtitle: "Manage Minecraft profiles (Microsoft & Yggdrasil coming in Phase 2)",
-    addOffline: "Add Offline Account",
-    username: "Username",
-    usernamePlaceholder: "Steve",
-    customUuid: "Custom UUID (optional)",
-    allowNonStandard: "Allow non-standard characters",
-    addBtn: "Add",
-    active: "Active",
-    select: "Select",
-    noAccount: "No account",
-    offlineBadge: "Offline",
-  },
-  settings: {
-    title: "Settings",
-    general: "General",
-    java: "Java Runtimes",
-    system: "System & Storage",
-    language: "Language",
-    maxDownloads: "Concurrent Downloads",
-    defaultRam: "Default RAM (MB)",
-    detectJava: "Detect System Java",
-    installJava: "Install Adoptium Temurin",
-    managed: "Managed by Supex",
-    systemJava: "System",
-    dataRoot: "Data Root Folder",
-    saveSettings: "Save Settings",
-  },
-  console: {
-    search: "Search logs...",
-    autoScroll: "Auto-scroll",
-    clear: "Clear",
-    copy: "Copy",
-    kill: "Force Kill",
-    empty: "Logs will appear once the instance starts.",
-  },
-};
+type LegacyDict = typeof legacyRu;
 
-const dictionaries = { ru, en };
+function localizeLegacy<T>(value: T, locale: Locale): T {
+  if (typeof value === "string") return translateString(value, locale) as T;
+  if (value && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = localizeLegacy(child, locale);
+    }
+    return out as T;
+  }
+  return value;
+}
 
-export function getDict(locale: string) {
-  return locale === "en" ? dictionaries.en : dictionaries.ru;
+const dictCache = new Map<Locale, LegacyDict>();
+
+/** Backward-compatible nested dictionary used by existing components. */
+export function getDict(locale: string): LegacyDict {
+  const normalized = normalizeLocale(locale);
+  if (normalized === "ru") return legacyRu;
+  let cached = dictCache.get(normalized);
+  if (!cached) {
+    cached = localizeLegacy(legacyRu, normalized);
+    dictCache.set(normalized, cached);
+  }
+  return cached;
 }

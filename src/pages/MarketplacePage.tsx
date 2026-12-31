@@ -526,11 +526,13 @@ export function MarketplacePage() {
                           className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                         />
                       ) : proj.iconUrl ? (
-                        <img
-                          src={proj.iconUrl}
-                          alt=""
-                          className="w-full h-full object-cover blur-md scale-110 opacity-45"
-                        />
+                        <div className="w-full h-full flex items-center justify-center bg-[radial-gradient(circle_at_30%_20%,rgba(var(--accent-rgb),0.22),transparent_65%)]">
+                          <img
+                            src={proj.iconUrl}
+                            alt=""
+                            className="w-16 h-16 rounded-2xl object-cover border border-white/10 shadow-xl"
+                          />
+                        </div>
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-zinc-700">
                           <Sparkles className="w-8 h-8" />
