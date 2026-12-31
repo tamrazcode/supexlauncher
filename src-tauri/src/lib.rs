@@ -64,6 +64,14 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             let handle = app.handle();
+            // Force the branded S icon at runtime too: Windows can keep the old
+            // taskbar icon cached when the exe was replaced by an update.
+            let brand_icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png")).ok();
+            if let Some(icon) = &brand_icon {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.set_icon(icon.clone());
+                }
+            }
             let app_state = app.state::<AppState>();
             let locale = app_state
                 .db
@@ -199,7 +207,10 @@ pub fn run() {
                     }
                 });
 
-            if let Some(icon) = app.default_window_icon() {
+            if let Some(icon) = brand_icon
+                .clone()
+                .or_else(|| app.default_window_icon().cloned())
+            {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             tray_builder.build(app)?;

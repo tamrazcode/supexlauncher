@@ -317,6 +317,11 @@ fn create_windows_shortcuts_and_registry(
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let exe_s = exe_path.to_string_lossy().replace('\'', "''");
     let dir_s = install_dir.to_string_lossy().replace('\'', "''");
+    // Dedicated .ico in the install folder: Explorer caches icons by path, so
+    // pointing shortcuts at a new file reliably replaces the old cached icon.
+    let icon_path = install_dir.join("supex.ico");
+    let _ = fs::write(&icon_path, include_bytes!("../icons/icon.ico"));
+    let icon_s = icon_path.to_string_lossy().replace('\'', "''");
 
     let mut script = String::from("$ws = New-Object -ComObject WScript.Shell; ");
     if desktop {
@@ -324,7 +329,7 @@ fn create_windows_shortcuts_and_registry(
             "$d = [Environment]::GetFolderPath('Desktop'); \
              $s = $ws.CreateShortcut((Join-Path $d 'Supex.lnk')); \
              $s.TargetPath = '{}'; $s.WorkingDirectory = '{}'; $s.IconLocation = '{},0'; $s.Save(); ",
-            exe_s, dir_s, exe_s
+            exe_s, dir_s, icon_s
         ));
     }
     if start_menu {
@@ -332,31 +337,19 @@ fn create_windows_shortcuts_and_registry(
             "$sm = [Environment]::GetFolderPath('Programs'); \
              $s2 = $ws.CreateShortcut((Join-Path $sm 'Supex.lnk')); \
              $s2.TargetPath = '{}'; $s2.WorkingDirectory = '{}'; $s2.IconLocation = '{},0'; $s2.Save(); ",
-            exe_s, dir_s, exe_s
+            exe_s, dir_s, icon_s
         ));
     }
 
-    // Write clean uninstaller script inside install_dir
+    // Multilingual windowed uninstaller (WinForms) with a "delete app data" checkbox.
     let uninstall_ps1 = install_dir.join("uninstall.ps1");
-    let uninstall_code = format!(
-        r#"Stop-Process -Name 'supex' -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 400
-$d = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Supex.lnk'
-$sm = Join-Path ([Environment]::GetFolderPath('Programs')) 'Supex.lnk'
-if (Test-Path $d) {{ Remove-Item -Force $d -ErrorAction SilentlyContinue }}
-if (Test-Path $sm) {{ Remove-Item -Force $sm -ErrorAction SilentlyContinue }}
-Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\SupexLauncher' -Recurse -Force -ErrorAction SilentlyContinue
-$dir = '{dir}'
-Start-Process -WindowStyle Hidden cmd.exe -ArgumentList "/C timeout /t 1 /nobreak >nul & rmdir /s /q `"$dir`""
-"#,
-        dir = dir_s
-    );
-    let _ = fs::write(&uninstall_ps1, uninstall_code);
+    let _ = fs::write(&uninstall_ps1, include_str!("../../uninstaller.ps1"));
     let uninstall_cmd = format!(
         "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{}\"",
         uninstall_ps1.to_string_lossy()
     );
     let uninstall_cmd_esc = uninstall_cmd.replace('\'', "''");
+    let quiet_cmd_esc = format!("{} -Quiet", uninstall_cmd_esc).replace('\'', "''");
     let size_kb = fs::metadata(exe_path).map(|m| m.len() / 1024).unwrap_or(20480);
 
     // Register in HKCU Uninstall for Windows Settings -> Installed Apps & Control Panel
@@ -374,7 +367,7 @@ Start-Process -WindowStyle Hidden cmd.exe -ArgumentList "/C timeout /t 1 /nobrea
          Set-ItemProperty -Path $k -Name 'NoRepair' -Type DWord -Value 1; \
          Set-ItemProperty -Path $k -Name 'EstimatedSize' -Type DWord -Value {}; \
          Start-Process ie4uinit.exe -ArgumentList '-show' -WindowStyle Hidden -ErrorAction SilentlyContinue;",
-        version, dir_s, exe_s, uninstall_cmd_esc, uninstall_cmd_esc, size_kb
+        version, dir_s, icon_s, uninstall_cmd_esc, quiet_cmd_esc, size_kb
     ));
 
     let _ = Command::new("powershell")
