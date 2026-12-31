@@ -1,9 +1,6 @@
 name: Release Supex
 
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
 
 permissions:

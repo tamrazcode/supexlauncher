@@ -176,6 +176,12 @@ pub async fn download_and_install_update(
     info: UpdateInfo,
     on_progress: Option<ProgressCallback>,
 ) -> AppResult<PathBuf> {
+    // Re-fetch latest release metadata right before downloading so stale UI-cached
+    // asset sizes cannot trigger a false Size Mismatch error.
+    let info = match check_for_updates(downloader.client()).await {
+        Ok(fresh) if fresh.download_url.is_some() => fresh,
+        _ => info,
+    };
     let download_url = info.download_url.ok_or_else(|| {
         AppError::NotFound(
             "No update binary found for this OS in the latest GitHub Release".into(),
