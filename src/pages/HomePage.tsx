@@ -313,31 +313,27 @@ export function HomePage() {
             title: "Все инстансы",
             desc: `Сборок: ${instances.length}`,
             icon: Boxes,
-            iconAnim: "icon-wiggle-hover",
             tone: "glow-card-green",
             onClick: () => setPage("instances"),
           },
           {
             title: "Магазин сборок",
-            desc: "Готовые модпаки в 1 клик",
+            desc: "Модпаки в 1 клик",
             icon: Compass,
-            iconAnim: "icon-compass-hover",
             tone: "glow-card-blue",
             onClick: () => setPage("marketplace"),
           },
           {
             title: "Мультиплеер и P2P",
-            desc: "Игра с друзьями, серверы и LAN",
+            desc: "Серверы, LAN и друзья",
             icon: Globe,
-            iconAnim: "icon-pulse-hover",
             tone: "glow-card-amber",
             onClick: () => setPage("lan"),
           },
           {
             title: "Скриншот-хаб",
-            desc: "Все скриншоты и быстрые ссылки",
+            desc: "Галерея и ссылки",
             icon: Image,
-            iconAnim: "icon-bounce-hover",
             tone: "glow-card-rose",
             onClick: () => setPage("screenshots"),
           },
@@ -345,7 +341,6 @@ export function HomePage() {
             title: "Аккаунты и 3D-скин",
             desc: activeAccount ? activeAccount.username : "Добавить профиль",
             icon: User,
-            iconAnim: "icon-bounce-hover",
             tone: "glow-card-violet",
             onClick: () => setPage("accounts"),
           },
@@ -359,11 +354,11 @@ export function HomePage() {
               className={`group glow-card ${card.tone} p-5 text-left flex flex-col items-start gap-3 cursor-pointer`}
             >
               <div className="relative z-10 glow-icon-tile text-white">
-                <Icon className={`w-4 h-4 ${card.iconAnim}`} />
+                <Icon className="w-4 h-4 transition-transform duration-200 group-hover:scale-110" />
               </div>
-              <div className="relative z-10">
-                <div className="text-sm font-bold text-white">{card.title}</div>
-                <div className="text-xs text-zinc-300/80 mt-0.5">{card.desc}</div>
+              <div className="relative z-10 w-full">
+                <div className="text-sm font-bold text-white line-clamp-1">{card.title}</div>
+                <div className="text-xs text-zinc-200/90 mt-0.5 line-clamp-1">{card.desc}</div>
               </div>
             </button>
           );
