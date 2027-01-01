@@ -1384,7 +1384,7 @@ export function InstanceDetailPage() {
                     mr?.description?.trim() || res.description?.trim() || "";
                   return (
                     <div
-                      key={res.path}
+                      key={res.path.replace(/\.disabled$/i, "")}
                       onClick={() => {
                         if (mr) openResourceProject(res, detailTab);
                       }}
@@ -1467,11 +1467,31 @@ export function InstanceDetailPage() {
                         )}
                         <Switch
                           checked={res.enabled}
-                          onChange={async () => {
-                            await api.toggleResourceEnabled(res.path);
-                            queryClient.invalidateQueries({
-                              queryKey: ["instance-resources", selectedId],
-                            });
+                          onChange={async (nextEnabled) => {
+                            const prevPath = res.path;
+                            const nextPath = nextEnabled
+                              ? prevPath.replace(/\.disabled$/i, "")
+                              : prevPath.endsWith(".disabled")
+                                ? prevPath
+                                : `${prevPath}.disabled`;
+                            queryClient.setQueriesData<(typeof res)[]>(
+                              { queryKey: ["instance-resources", selectedId] },
+                              (old) =>
+                                old?.map((item) =>
+                                  item.path === prevPath
+                                    ? { ...item, enabled: nextEnabled, path: nextPath }
+                                    : item
+                                )
+                            );
+                            try {
+                              await api.toggleResourceEnabled(prevPath);
+                            } catch (e) {
+                              showToast("error", formatError(e));
+                            } finally {
+                              queryClient.invalidateQueries({
+                                queryKey: ["instance-resources", selectedId],
+                              });
+                            }
                           }}
                         />
                         <button
@@ -1883,265 +1903,356 @@ export function InstanceDetailPage() {
 
       {/* Settings */}
       {detailTab === "settings" && (
-        <div className="max-w-2xl space-y-5 rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                {t.createModal.name}
-              </label>
-              <input
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
-              />
+        <div className="w-full space-y-4">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 items-start">
+            {/* Left column: General + Window & Quick Play */}
+            <div className="space-y-4">
+              <section className="obsidian-panel rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Основные
+                  </h3>
+                  <span className="text-[11px] font-mono text-zinc-500">
+                    {inst.id}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      {t.createModal.name}
+                    </label>
+                    <input
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="w-full px-3.5 py-2 text-sm rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      {t.createModal.group}
+                    </label>
+                    <input
+                      value={groupName}
+                      onChange={(e) => setGroupName(e.target.value)}
+                      placeholder="Например: Modpacks"
+                      className="w-full px-3.5 py-2 text-sm rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      Версия Minecraft
+                    </label>
+                    <input
+                      value={mcVersion}
+                      onChange={(e) => setMcVersion(e.target.value)}
+                      className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      Модлоадер
+                    </label>
+                    <CustomSelect
+                      value={loaderType}
+                      onChange={setLoaderType}
+                      options={[
+                        { value: "vanilla", label: "Vanilla" },
+                        { value: "fabric", label: "Fabric" },
+                        { value: "quilt", label: "Quilt" },
+                        { value: "forge", label: "Forge" },
+                        { value: "neoforge", label: "NeoForge" },
+                        { value: "liteloader", label: "LiteLoader" },
+                        { value: "paper", label: "Paper (Server)" },
+                        { value: "purpur", label: "Purpur (Server)" },
+                        { value: "vanilla-server", label: "Vanilla Server" },
+                      ]}
+                      className="w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      Версия лоадера
+                    </label>
+                    <input
+                      value={loaderVersion}
+                      onChange={(e) => setLoaderVersion(e.target.value)}
+                      placeholder="Авто (последняя)"
+                      className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                </div>
+              </section>
+
+              <section className="obsidian-panel rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Окно и Quick Play
+                  </h3>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { w: "1280", h: "720", label: "HD" },
+                      { w: "1920", h: "1080", label: "FHD" },
+                      { w: "2560", h: "1440", label: "2K" },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setWinWidth(preset.w);
+                          setWinHeight(preset.h);
+                        }}
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-mono border transition cursor-pointer ${
+                          winWidth === preset.w && winHeight === preset.h
+                            ? "border-[var(--accent-500)] text-[var(--accent-400)] bg-white/[0.06]"
+                            : "border-white/10 text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">Width</label>
+                    <input
+                      type="number"
+                      value={winWidth}
+                      onChange={(e) => setWinWidth(e.target.value)}
+                      placeholder="1280"
+                      className="w-full px-3.5 py-2 text-sm font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">Height</label>
+                    <input
+                      type="number"
+                      value={winHeight}
+                      onChange={(e) => setWinHeight(e.target.value)}
+                      placeholder="720"
+                      className="w-full px-3.5 py-2 text-sm font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-black/30 border border-white/[0.06] px-3.5 py-2.5">
+                  <Switch
+                    checked={fullscreen}
+                    onChange={setFullscreen}
+                    label={t.detail.fullscreen}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/[0.06]">
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Quick Play (автозаход)
+                    </label>
+                    <CustomSelect
+                      value={quickPlayType}
+                      onChange={setQuickPlayType}
+                      options={[
+                        { value: "", label: "Выключено" },
+                        { value: "singleplayer", label: "Одиночный мир" },
+                        { value: "multiplayer", label: "Сервер (IP:порт)" },
+                      ]}
+                      className="w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Цель Quick Play
+                    </label>
+                    <input
+                      value={quickPlayTarget}
+                      onChange={(e) => setQuickPlayTarget(e.target.value)}
+                      disabled={!quickPlayType}
+                      placeholder="Папка мира или mc.server.net"
+                      className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] disabled:opacity-45 transition"
+                    />
+                  </div>
+                </div>
+              </section>
             </div>
 
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                {t.createModal.group}
-              </label>
-              <input
-                value={groupName}
-                onChange={(e) => setGroupName(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
-              />
+            {/* Right column: Java & RAM + Launch Hooks */}
+            <div className="space-y-4">
+              <section className="obsidian-panel rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Java и память (RAM)
+                  </h3>
+                  {!useGlobalMemory && (
+                    <div className="flex items-center gap-1.5">
+                      {[2048, 4096, 6144, 8192, 12288].map((mb) => (
+                        <button
+                          key={mb}
+                          type="button"
+                          onClick={() => setMaxMem(mb)}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-mono border transition cursor-pointer ${
+                            maxMem === mb
+                              ? "border-[var(--accent-500)] text-[var(--accent-400)] bg-white/[0.06]"
+                              : "border-white/10 text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          {mb / 1024}G
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      Java Runtime
+                    </label>
+                    <CustomSelect
+                      value={javaPath}
+                      onChange={setJavaPath}
+                      options={[
+                        { value: "", label: t.detail.javaAuto },
+                        ...(javaQuery.data ?? []).map((rt) => ({
+                          value: rt.path,
+                          label: `Java ${rt.majorVersion} (${rt.fullVersion})`,
+                          sublabel: rt.path,
+                        })),
+                      ]}
+                      className="w-full"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                      Пресет GC-флагов
+                    </label>
+                    <CustomSelect
+                      value={jvmPreset}
+                      onChange={setJvmPreset}
+                      options={[
+                        { value: "inherit", label: "Как в глобальных настройках" },
+                        { value: "default", label: "По умолчанию" },
+                        { value: "aikar", label: "Aikar's Flags" },
+                        { value: "zgc", label: "Generational ZGC (Java 21+)" },
+                        { value: "shenandoah", label: "Shenandoah GC" },
+                        { value: "g1gc", label: "Оптимизированный G1GC" },
+                      ]}
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-black/30 border border-white/[0.06] px-3.5 py-2.5">
+                    <Switch
+                      checked={useGlobalMemory}
+                      onChange={setUseGlobalMemory}
+                      label="Использовать глобальную RAM"
+                    />
+                  </div>
+                  <div className="rounded-xl bg-black/30 border border-white/[0.06] px-3.5 py-2.5">
+                    <Switch
+                      checked={useGlobalJvmArgs}
+                      onChange={setUseGlobalJvmArgs}
+                      label="Добавлять глобальные JVM-флаги"
+                    />
+                  </div>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 sm:grid-cols-2 gap-4 transition-opacity ${
+                    useGlobalMemory ? "opacity-40 pointer-events-none" : ""
+                  }`}
+                >
+                  <div>
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-zinc-400">Min RAM (-Xms)</span>
+                      <span className="font-mono text-zinc-200">{minMem} MB</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={256}
+                      max={4096}
+                      step={256}
+                      value={minMem}
+                      onChange={(e) => setMinMem(Number(e.target.value))}
+                      className="w-full"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-zinc-400">Max RAM (-Xmx)</span>
+                      <span className="font-mono" style={{ color: "var(--accent-400)" }}>
+                        {maxMem} MB
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1024}
+                      max={16384}
+                      step={512}
+                      value={maxMem}
+                      onChange={(e) => setMaxMem(Number(e.target.value))}
+                      className="w-full"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-zinc-400 mb-1.5">
+                    {t.detail.jvmArgs}
+                  </label>
+                  <input
+                    value={jvmArgsText}
+                    onChange={(e) => setJvmArgsText(e.target.value)}
+                    placeholder="-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions"
+                    className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                  />
+                </div>
+              </section>
+
+              <section className="obsidian-panel rounded-2xl p-5 space-y-4">
+                <div className="border-b border-white/[0.06] pb-3">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Команды запуска
+                  </h3>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Pre-launch команда
+                    </label>
+                    <input
+                      value={preLaunchCmd}
+                      onChange={(e) => setPreLaunchCmd(e.target.value)}
+                      placeholder="Команда перед запуском"
+                      className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-zinc-400 mb-1.5">
+                      Post-exit команда
+                    </label>
+                    <input
+                      value={postExitCmd}
+                      onChange={(e) => setPostExitCmd(e.target.value)}
+                      placeholder="Команда после выхода"
+                      className="w-full px-3.5 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100 focus:outline-none focus:border-[var(--accent-500)] transition"
+                    />
+                  </div>
+                </div>
+              </section>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                Версия Minecraft
-              </label>
-              <input
-                value={mcVersion}
-                onChange={(e) => setMcVersion(e.target.value)}
-                className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                Модлоадер
-              </label>
-              <CustomSelect
-                value={loaderType}
-                onChange={setLoaderType}
-                options={[
-                  { value: "vanilla", label: "Vanilla" },
-                  { value: "fabric", label: "Fabric" },
-                  { value: "quilt", label: "Quilt" },
-                  { value: "forge", label: "Forge" },
-                  { value: "neoforge", label: "NeoForge" },
-                  { value: "liteloader", label: "LiteLoader" },
-                  { value: "paper", label: "Paper (Server)" },
-                  { value: "purpur", label: "Purpur (Server)" },
-                  { value: "vanilla-server", label: "Vanilla Server" },
-                ]}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                Версия лоадера
-              </label>
-              <input
-                value={loaderVersion}
-                onChange={(e) => setLoaderVersion(e.target.value)}
-                placeholder="Авто (последняя)"
-                className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                Java Runtime
-              </label>
-              <CustomSelect
-                value={javaPath}
-                onChange={setJavaPath}
-                options={[
-                  { value: "", label: t.detail.javaAuto },
-                  ...(javaQuery.data ?? []).map((rt) => ({
-                    value: rt.path,
-                    label: `Java ${rt.majorVersion} (${rt.fullVersion})`,
-                    sublabel: rt.path,
-                  })),
-                ]}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-                Пресет GC-флагов
-              </label>
-              <CustomSelect
-                value={jvmPreset}
-                onChange={setJvmPreset}
-                options={[
-                  { value: "inherit", label: "Как в глобальных настройках" },
-                  { value: "default", label: "По умолчанию" },
-                  { value: "aikar", label: "Aikar's Flags" },
-                  { value: "zgc", label: "Generational ZGC (Java 21+)" },
-                  { value: "shenandoah", label: "Shenandoah GC" },
-                  { value: "g1gc", label: "Оптимизированный G1GC" },
-                ]}
-                className="w-full"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Switch
-              checked={useGlobalMemory}
-              onChange={setUseGlobalMemory}
-              label="Использовать глобальную RAM"
-            />
-            <Switch
-              checked={useGlobalJvmArgs}
-              onChange={setUseGlobalJvmArgs}
-              label="Добавлять глобальные JVM-флаги"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="text-zinc-400">Min RAM (-Xms)</span>
-                <span className="font-mono text-zinc-200">{minMem} MB</span>
-              </div>
-              <input
-                type="range"
-                min={256}
-                max={4096}
-                step={256}
-                value={minMem}
-                onChange={(e) => setMinMem(Number(e.target.value))}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span className="text-zinc-400">Max RAM (-Xmx)</span>
-                <span className="font-mono" style={{ color: "var(--accent-400)" }}>
-                  {maxMem} MB
-                </span>
-              </div>
-              <input
-                type="range"
-                min={1024}
-                max={16384}
-                step={512}
-                value={maxMem}
-                onChange={(e) => setMaxMem(Number(e.target.value))}
-                className="w-full"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-zinc-400 mb-1.5">
-              {t.detail.jvmArgs}
-            </label>
-            <input
-              value={jvmArgsText}
-              onChange={(e) => setJvmArgsText(e.target.value)}
-              placeholder="-XX:+UseG1GC -XX:+UnlockExperimentalVMOptions"
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100 focus:outline-none focus:border-emerald-500"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 items-end">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Width</label>
-              <input
-                type="number"
-                value={winWidth}
-                onChange={(e) => setWinWidth(e.target.value)}
-                placeholder="1280"
-                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Height</label>
-              <input
-                type="number"
-                value={winHeight}
-                onChange={(e) => setWinHeight(e.target.value)}
-                placeholder="720"
-                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-100"
-              />
-            </div>
-            <label className="flex items-center gap-2 text-xs text-zinc-300 pb-2.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={fullscreen}
-                onChange={(e) => setFullscreen(e.target.checked)}
-                style={{ accentColor: "var(--accent-500)" }}
-              />
-              {t.detail.fullscreen}
-            </label>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/[0.08]">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1.5">Quick Play (автозаход)</label>
-              <CustomSelect
-                value={quickPlayType}
-                onChange={setQuickPlayType}
-                options={[
-                  { value: "", label: "Выключено" },
-                  { value: "singleplayer", label: "Одиночный мир" },
-                  { value: "multiplayer", label: "Сервер (IP:порт)" },
-                ]}
-                className="w-full"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1.5">
-                Цель Quick Play
-              </label>
-              <input
-                value={quickPlayTarget}
-                onChange={(e) => setQuickPlayTarget(e.target.value)}
-                placeholder="Папка мира или mc.server.net"
-                className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Pre-launch команда</label>
-              <input
-                value={preLaunchCmd}
-                onChange={(e) => setPreLaunchCmd(e.target.value)}
-                placeholder="Команда перед запуском"
-                className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs text-zinc-400 mb-1">Post-exit команда</label>
-              <input
-                value={postExitCmd}
-                onChange={(e) => setPostExitCmd(e.target.value)}
-                placeholder="Команда после выхода"
-                className="w-full px-3 py-2 text-xs font-mono rounded-xl bg-black/50 border border-white/10 text-zinc-100"
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-4 border-t border-white/[0.08]">
+          {/* Bottom Action Bar */}
+          <div className="obsidian-panel rounded-2xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteOpen(true)}
-                className="glow-pill glow-pill-red !py-2 !px-3.5 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                {t.detail.deleteInstance}
-              </button>
               <button
                 type="button"
                 onClick={async () => {
@@ -2158,7 +2269,7 @@ export function InstanceDetailPage() {
                     showToast("error", formatError(e));
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-white/10 bg-white/[0.05] text-zinc-200 hover:bg-white/10 text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.05] text-zinc-200 hover:bg-white/10 text-xs font-medium transition cursor-pointer"
               >
                 <Copy className="w-3.5 h-3.5" />
                 Клонировать
@@ -2180,10 +2291,18 @@ export function InstanceDetailPage() {
                     showToast("error", formatError(e));
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-white/10 bg-white/[0.05] text-zinc-200 hover:bg-white/10 text-xs font-medium cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-white/10 bg-white/[0.05] text-zinc-200 hover:bg-white/10 text-xs font-medium transition cursor-pointer"
               >
                 <Archive className="w-3.5 h-3.5" />
                 Экспорт .mrpack
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="glow-pill glow-pill-red !py-2 !px-3.5 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                {t.detail.deleteInstance}
               </button>
             </div>
 
@@ -2191,7 +2310,7 @@ export function InstanceDetailPage() {
               type="button"
               onClick={() => updateMutation.mutate()}
               disabled={updateMutation.isPending}
-              className="btn-luminous px-5 py-2 text-xs"
+              className="btn-luminous px-6 py-2.5 text-xs"
             >
               <Save className="w-3.5 h-3.5" />
               {t.detail.save}

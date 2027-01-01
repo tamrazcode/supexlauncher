@@ -1245,8 +1245,8 @@ pub async fn import_instance_share_code(
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
     use flate2::read::DeflateDecoder;
 
-    let body = code
-        .trim()
+    let trimmed = code.trim();
+    let body = trimmed
         .strip_prefix("SUPEX:")
         .or_else(|| trimmed.strip_prefix("SUPEX1:"))
         .ok_or_else(|| AppError::Validation("Код сборки должен начинаться с SUPEX:".into()))?;

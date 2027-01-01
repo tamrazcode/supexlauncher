@@ -208,6 +208,11 @@ export function AppShell({ children }: { children: ReactNode }) {
   const suppressNextClickRef = useRef(false);
   const accountPopoverRef = useRef<HTMLDivElement>(null);
   const accountMenuPortalRef = useRef<HTMLDivElement>(null);
+  const railScrollRef = useRef<HTMLDivElement>(null);
+  const [railIndicator, setRailIndicator] = useState<{
+    y: number;
+    visible: boolean;
+  }>({ y: 0, visible: false });
   const instanceCtx = useInstanceContextMenu();
 
   const accountsQuery = useQuery({
@@ -224,6 +229,36 @@ export function AppShell({ children }: { children: ReactNode }) {
     queryKey: ["app-settings"],
     queryFn: () => api.getAppSettings(),
   });
+
+  useEffect(() => {
+    const container = railScrollRef.current;
+    if (
+      !container ||
+      page !== "instance-detail" ||
+      !selectedInstanceId ||
+      dragState?.active
+    ) {
+      setRailIndicator((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+
+    const measure = () => {
+      const target = container.querySelector(
+        `[data-rail-inst-id="${CSS.escape(selectedInstanceId)}"]`
+      ) as HTMLElement | null;
+      if (!target) {
+        setRailIndicator((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
+      const cRect = container.getBoundingClientRect();
+      const tRect = target.getBoundingClientRect();
+      const y = tRect.top - cRect.top + container.scrollTop + tRect.height / 2 - 14;
+      setRailIndicator({ y, visible: true });
+    };
+
+    const raf = requestAnimationFrame(measure);
+    return () => cancelAnimationFrame(raf);
+  }, [page, selectedInstanceId, instancesQuery.data, groups, railOrder, dragState?.active]);
 
   const switchAccountMutation = useMutation({
     mutationFn: (id: string) => api.setActiveAccount(id),
@@ -464,9 +499,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       if (!active) return;
 
       const myKey = `${dragState.kind}:${dragState.id}`;
-      const els = document.elementsFromPoint(e.clientX, e.clientY);
       let hoverKey: string | null = null;
       let hoverGroupId: string | null = null;
+
+      // Check group drop target via elementsFromPoint (groups don't shift away when dropping into them)
+      const els = document.elementsFromPoint(e.clientX, e.clientY);
       for (const el of els) {
         const htmlEl = el as HTMLElement;
         if (!hoverGroupId && htmlEl.dataset?.dropGroupId) {
@@ -474,8 +511,25 @@ export function AppShell({ children }: { children: ReactNode }) {
             hoverGroupId = htmlEl.dataset.dropGroupId;
           }
         }
-        if (!hoverKey && htmlEl.dataset?.railKey && htmlEl.dataset.railKey !== myKey) {
-          hoverKey = htmlEl.dataset.railKey;
+      }
+
+      // Compute hoverKey using untransformed layout slots (offsetTop) so CSS translateY never causes oscillation/jitter
+      const container = railScrollRef.current;
+      if (container) {
+        const cRect = container.getBoundingClientRect();
+        const cursorY = e.clientY - cRect.top + container.scrollTop;
+        const slotEls = Array.from(
+          container.querySelectorAll<HTMLElement>(":scope > [data-rail-key]")
+        );
+        for (const slot of slotEls) {
+          const key = slot.dataset.railKey;
+          if (!key || key === myKey) continue;
+          const top = slot.offsetTop;
+          const bottom = top + slot.offsetHeight;
+          if (cursorY >= top - 5 && cursorY <= bottom + 5) {
+            hoverKey = key;
+            break;
+          }
         }
       }
 
@@ -792,7 +846,19 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="w-8 h-[1.5px] rounded-full bg-white/15 shrink-0 my-1" />
 
           {/* 3. Scrollable & Draggable Instances + Groups (strictly clipped) */}
-          <div className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex flex-col items-center gap-2.5 py-1.5">
+          <div
+            ref={railScrollRef}
+            className="relative flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden flex flex-col items-center gap-2.5 py-1.5"
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                backgroundColor: "var(--accent-400)",
+                transform: `translateY(${railIndicator.y}px) scaleY(${railIndicator.visible ? 1 : 0.4})`,
+                opacity: railIndicator.visible ? 1 : 0,
+              }}
+              className="pointer-events-none absolute left-1 top-0 z-20 w-1 h-7 rounded-full transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+            />
             {(() => {
               const dragKey = dragState?.active
                 ? `${dragState.kind}:${dragState.id}`
@@ -810,10 +876,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                   return 0;
                 }
                 if (dragFromIdx < dragHoverIdx && idx > dragFromIdx && idx <= dragHoverIdx) {
-                  return -54;
+                  return -58;
                 }
                 if (dragFromIdx > dragHoverIdx && idx >= dragHoverIdx && idx < dragFromIdx) {
-                  return 54;
+                  return 58;
                 }
                 return 0;
               };
@@ -938,6 +1004,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                               >
                                 <button
                                   type="button"
+                                  data-rail-inst-id={inst.id}
                                   style={{
                                     transform: isDragChild
                                       ? `translateY(${dragState.deltaY}px) scale(1.1)`
@@ -1006,6 +1073,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <div
                   key={entry.key}
                   data-rail-key={entry.key}
+                  data-rail-inst-id={inst.id}
                   style={{
                     transform: isDraggingThis
                       ? `translateY(${dragState.deltaY}px) scale(1.12)`
@@ -1016,20 +1084,12 @@ export function AppShell({ children }: { children: ReactNode }) {
                     pointerEvents: isDraggingThis ? "none" : undefined,
                     zIndex: isDraggingThis ? 30 : 1,
                   }}
-                  className={`relative flex items-center justify-center w-full select-none ${
-                    isHoveredDrop ? "pt-1.5" : ""
-                  }`}
+                  className="relative flex items-center justify-center w-full select-none"
                 >
                   {isHoveredDrop && (
                     <span
                       style={{ backgroundColor: "var(--accent-400)" }}
                       className="absolute top-0 w-8 h-0.5 rounded-full"
-                    />
-                  )}
-                  {active && !isDraggingThis && (
-                    <span
-                      style={{ backgroundColor: "var(--accent-400)" }}
-                      className="absolute left-1 w-1 h-7 rounded-full transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
                     />
                   )}
                   <Tooltip
