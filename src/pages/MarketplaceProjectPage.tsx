@@ -916,8 +916,10 @@ export function MarketplaceProjectPage() {
                 )}
               </div>
 
-              {/* 1.5 Dependencies card (with icons, status, and click-to-open navigation) */}
-              {resolvedDeps.length > 0 && (
+              {/* 1.5 Dependencies card (mods/plugins/etc. only — not modpacks) */}
+              {selected.projectType !== "modpack" &&
+                details.projectType !== "modpack" &&
+                resolvedDeps.length > 0 && (
                 <div className="obsidian-panel rounded-3xl p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-sm font-bold text-white">

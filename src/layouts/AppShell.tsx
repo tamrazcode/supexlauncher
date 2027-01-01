@@ -924,7 +924,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                           ? `rgba(${col.rgb}, 0.3)`
                           : "transparent",
                     }}
-                    className={`w-[58px] rounded-2xl border flex flex-col items-center py-1 gap-2 transition-all duration-200 select-none ${
+                    className={`w-[58px] rounded-2xl border flex flex-col items-center py-1 transition-all duration-300 select-none ${
                       isDropTarget ? "scale-105" : ""
                     }`}
                   >
@@ -977,80 +977,88 @@ export function AppShell({ children }: { children: ReactNode }) {
                       </button>
                     </Tooltip>
 
-                    {/* Nested instances when group is expanded */}
-                    {!g.collapsed && (
-                      <div className="flex flex-col items-center gap-2 pb-1">
-                        {memberInstances.length === 0 ? (
-                          <div className="text-[9px] text-zinc-500 text-center px-1 leading-tight">
-                            Перетащите сюда
-                          </div>
-                        ) : (
-                          memberInstances.map((inst) => {
-                            const active =
-                              page === "instance-detail" &&
-                              selectedInstanceId === inst.id;
-                            const isDragChild =
-                              dragState?.active &&
-                              dragState.kind === "inst" &&
-                              dragState.id === inst.id;
-                            return (
-                              <Tooltip
-                                key={inst.id}
-                                label={
-                                  isDragChild
-                                    ? ""
-                                    : `${inst.name} (${inst.mcVersion})`
-                                }
-                              >
-                                <button
-                                  type="button"
-                                  data-rail-inst-id={inst.id}
-                                  style={{
-                                    transform: isDragChild
-                                      ? `translateY(${dragState.deltaY}px) scale(1.1)`
-                                      : undefined,
-                                    transition: isDragChild ? "none" : undefined,
-                                    zIndex: isDragChild ? 35 : 2,
-                                  }}
-                                  onPointerDown={(e) => {
-                                    e.stopPropagation();
-                                    if (e.button !== 0) return;
-                                    setDragState({
-                                      kind: "inst",
-                                      id: inst.id,
-                                      fromGroupId: g.id,
-                                      startY: e.clientY,
-                                      deltaY: 0,
-                                      hoverKey: null,
-                                      hoverGroupId: g.id,
-                                      active: false,
-                                    });
-                                  }}
-                                  onClick={() => {
-                                    if (suppressNextClickRef.current) return;
-                                    openInstance(inst.id);
-                                  }}
-                                  onContextMenu={(e) =>
-                                    instanceCtx.openForInstance(e, inst)
+                    {/* Nested instances with smooth collapse/expand animation */}
+                    <div
+                      className={`grid w-full transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
+                        g.collapsed
+                          ? "grid-rows-[0fr] opacity-0 pointer-events-none"
+                          : "grid-rows-[1fr] opacity-100"
+                      }`}
+                    >
+                      <div className="overflow-hidden">
+                        <div className="flex flex-col items-center gap-2 pt-2 pb-1">
+                          {memberInstances.length === 0 ? (
+                            <div className="text-[9px] text-zinc-500 text-center px-1 leading-tight">
+                              Перетащите сюда
+                            </div>
+                          ) : (
+                            memberInstances.map((inst) => {
+                              const active =
+                                page === "instance-detail" &&
+                                selectedInstanceId === inst.id;
+                              const isDragChild =
+                                dragState?.active &&
+                                dragState.kind === "inst" &&
+                                dragState.id === inst.id;
+                              return (
+                                <Tooltip
+                                  key={inst.id}
+                                  label={
+                                    isDragChild
+                                      ? ""
+                                      : `${inst.name} (${inst.mcVersion})`
                                   }
-                                  className={`p-0.5 rounded-xl border-2 transition cursor-pointer ${
-                                    active
-                                      ? "border-[var(--accent-400)]"
-                                      : "border-transparent opacity-90 hover:opacity-100 hover:scale-105"
-                                  }`}
                                 >
-                                  <InstanceAvatar
-                                    iconPath={inst.iconPath}
-                                    iconDataUrl={inst.iconDataUrl}
-                                    size={38}
-                                  />
-                                </button>
-                              </Tooltip>
-                            );
-                          })
-                        )}
+                                  <button
+                                    type="button"
+                                    data-rail-inst-id={!g.collapsed ? inst.id : undefined}
+                                    style={{
+                                      transform: isDragChild
+                                        ? `translateY(${dragState.deltaY}px) scale(1.1)`
+                                        : undefined,
+                                      transition: isDragChild ? "none" : undefined,
+                                      zIndex: isDragChild ? 35 : 2,
+                                    }}
+                                    onPointerDown={(e) => {
+                                      e.stopPropagation();
+                                      if (e.button !== 0) return;
+                                      setDragState({
+                                        kind: "inst",
+                                        id: inst.id,
+                                        fromGroupId: g.id,
+                                        startY: e.clientY,
+                                        deltaY: 0,
+                                        hoverKey: null,
+                                        hoverGroupId: g.id,
+                                        active: false,
+                                      });
+                                    }}
+                                    onClick={() => {
+                                      if (suppressNextClickRef.current) return;
+                                      openInstance(inst.id);
+                                    }}
+                                    onContextMenu={(e) =>
+                                      instanceCtx.openForInstance(e, inst)
+                                    }
+                                    className={`p-0.5 rounded-xl border-2 transition cursor-pointer ${
+                                      active
+                                        ? "border-[var(--accent-400)]"
+                                        : "border-transparent opacity-90 hover:opacity-100 hover:scale-105"
+                                    }`}
+                                  >
+                                    <InstanceAvatar
+                                      iconPath={inst.iconPath}
+                                      iconDataUrl={inst.iconDataUrl}
+                                      size={38}
+                                    />
+                                  </button>
+                                </Tooltip>
+                              );
+                            })
+                          )}
+                        </div>
                       </div>
-                    )}
+                    </div>
                   </div>
                 );
               }
