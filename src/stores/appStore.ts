@@ -76,6 +76,7 @@ interface AppStore {
   statusesByAccount: Record<string, Record<string, InstanceStatusEvent>>;
   logs: Record<string, InstanceLogEvent[]>;
   toasts: ToastItem[];
+  notificationHistory: ToastItem[];
 
   setPage: (page: PageId) => void;
   openInstance: (id: string, tab?: DetailTabId) => void;
@@ -96,6 +97,7 @@ interface AppStore {
   clearLogs: (instanceId: string) => void;
   pushToast: (toast: Omit<ToastItem, "id" | "createdAt" | "durationMs"> & { durationMs?: number }) => string;
   removeToast: (id: string) => void;
+  clearNotificationHistory: () => void;
   /** Backwards-compatible shorthand for quick toast notifications */
   showToast: (type: ToastType, text: string, description?: string) => string;
 }
@@ -117,6 +119,7 @@ export const useAppStore = create<AppStore>((set) => ({
   statusesByAccount: {},
   logs: {},
   toasts: [],
+  notificationHistory: [],
 
   setPage: (page) => set({ page }),
   openInstance: (id, tab = "overview") =>
@@ -237,6 +240,7 @@ export const useAppStore = create<AppStore>((set) => ({
     };
     set((state) => ({
       toasts: [...state.toasts.slice(-6), item],
+      notificationHistory: [item, ...state.notificationHistory].slice(0, 50),
     }));
     return id;
   },
@@ -246,14 +250,22 @@ export const useAppStore = create<AppStore>((set) => ({
       toasts: state.toasts.filter((t) => t.id !== id),
     })),
 
+  clearNotificationHistory: () => set({ notificationHistory: [] }),
+
   showToast: (type, text, description) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const durationMs = type === "error" ? 7000 : type === "progress" ? 0 : 4500;
+    const item: ToastItem = {
+      id,
+      type,
+      title: text,
+      description,
+      durationMs,
+      createdAt: Date.now(),
+    };
     set((state) => ({
-      toasts: [
-        ...state.toasts.slice(-6),
-        { id, type, title: text, description, durationMs, createdAt: Date.now() },
-      ],
+      toasts: [...state.toasts.slice(-6), item],
+      notificationHistory: [item, ...state.notificationHistory].slice(0, 50),
     }));
     return id;
   },

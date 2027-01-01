@@ -1,15 +1,21 @@
 import en from "./locales/en.json";
-import es from "./locales/es.json";
-import de from "./locales/de.json";
-import fr from "./locales/fr.json";
-import it from "./locales/it.json";
-import ptBR from "./locales/pt-BR.json";
-import pl from "./locales/pl.json";
-import uk from "./locales/uk.json";
-import tr from "./locales/tr.json";
-import zhCN from "./locales/zh-CN.json";
-import ja from "./locales/ja.json";
-import ko from "./locales/ko.json";
+
+const LOCALE_LOADERS: Record<
+  Exclude<Locale, "ru" | "en">,
+  () => Promise<{ default: Record<string, string> }>
+> = {
+  es: () => import("./locales/es.json"),
+  de: () => import("./locales/de.json"),
+  fr: () => import("./locales/fr.json"),
+  it: () => import("./locales/it.json"),
+  "pt-BR": () => import("./locales/pt-BR.json"),
+  pl: () => import("./locales/pl.json"),
+  uk: () => import("./locales/uk.json"),
+  tr: () => import("./locales/tr.json"),
+  "zh-CN": () => import("./locales/zh-CN.json"),
+  ja: () => import("./locales/ja.json"),
+  ko: () => import("./locales/ko.json"),
+};
 
 /** Order is part of the product standard: English first (default), Russian second. */
 export const LOCALES = [
@@ -39,20 +45,19 @@ export function normalizeLocale(value: unknown): Locale {
   return isLocale(value) ? value : DEFAULT_LOCALE;
 }
 
-const DICTIONARIES: Record<Exclude<Locale, "ru">, Record<string, string>> = {
-  en,
-  es,
-  de,
-  fr,
-  it,
-  "pt-BR": ptBR,
-  pl,
-  uk,
-  tr,
-  "zh-CN": zhCN,
-  ja,
-  ko,
+const enDict: Record<string, string> = en;
+const DICTIONARIES: Partial<Record<Exclude<Locale, "ru">, Record<string, string>>> = {
+  en: enDict,
 };
+
+/** Lazily loads a locale dictionary on demand (English is always bundled). */
+export async function ensureLocaleLoaded(locale: Locale): Promise<void> {
+  if (locale === "ru" || locale === "en" || DICTIONARIES[locale]) return;
+  const loader = LOCALE_LOADERS[locale];
+  const mod = await loader();
+  DICTIONARIES[locale] = mod.default;
+  templateCache.delete(locale);
+}
 
 type TemplateEntry = {
   re: RegExp;
@@ -86,7 +91,7 @@ function buildTemplate(key: string, template: string): TemplateEntry {
 function getTemplates(locale: Exclude<Locale, "ru">): TemplateEntry[] {
   let list = templateCache.get(locale);
   if (list) return list;
-  const dict = DICTIONARIES[locale];
+  const dict: Record<string, string> = DICTIONARIES[locale] ?? enDict;
   list = Object.keys(dict)
     .filter((key) => /\{\d+\}/.test(key))
     .map((key) => buildTemplate(key, dict[key]))
@@ -115,7 +120,7 @@ export function translateString(source: string, locale: string): string {
   if (!source) return source;
   const normalized = normalizeLocale(locale);
   if (normalized === "ru") return source;
-  const dict = DICTIONARIES[normalized];
+  const dict: Record<string, string> = DICTIONARIES[normalized] ?? enDict;
   const exact = dict[source];
   if (exact !== undefined) return exact;
   if (!source.includes(" ")) return source;

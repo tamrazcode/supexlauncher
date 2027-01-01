@@ -7,6 +7,19 @@ const host = process.env.TAURI_DEV_HOST;
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "vendor-react": ["react", "react-dom", "zustand"],
+          "vendor-query": ["@tanstack/react-query", "@tanstack/react-virtual"],
+          "vendor-skinview3d": ["skinview3d"],
+          "vendor-markdown": ["marked", "dompurify"],
+          "vendor-icons": ["lucide-react"],
+        },
+      },
+    },
+  },
   server: {
     port: 1420,
     strictPort: true,

@@ -1,21 +1,42 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, events } from "./lib/tauri";
 import { useAppStore } from "./stores/appStore";
 import { AppShell } from "./layouts/AppShell";
 import { HomePage } from "./pages/HomePage";
 import { InstancesPage } from "./pages/InstancesPage";
-import { InstanceDetailPage } from "./pages/InstanceDetailPage";
 import { MarketplacePage } from "./pages/MarketplacePage";
-import { MarketplaceProjectPage } from "./pages/MarketplaceProjectPage";
-import { LanMultiplayerPage } from "./pages/LanMultiplayerPage";
-import { ScreenshotsPage } from "./pages/ScreenshotsPage";
-import { AccountsPage } from "./pages/AccountsPage";
-import { SettingsPage } from "./pages/SettingsPage";
 import { CreateInstanceModal } from "./components/CreateInstanceModal";
 import { SetupWizardModal } from "./components/SetupWizardModal";
-import { normalizeLocale } from "./i18n";
+import { ensureLocaleLoaded, normalizeLocale } from "./i18n";
 import { setDomLocale } from "./i18n/domTranslator";
+
+const InstanceDetailPage = lazy(() =>
+  import("./pages/InstanceDetailPage").then((m) => ({
+    default: m.InstanceDetailPage,
+  }))
+);
+const MarketplaceProjectPage = lazy(() =>
+  import("./pages/MarketplaceProjectPage").then((m) => ({
+    default: m.MarketplaceProjectPage,
+  }))
+);
+const LanMultiplayerPage = lazy(() =>
+  import("./pages/LanMultiplayerPage").then((m) => ({
+    default: m.LanMultiplayerPage,
+  }))
+);
+const ScreenshotsPage = lazy(() =>
+  import("./pages/ScreenshotsPage").then((m) => ({
+    default: m.ScreenshotsPage,
+  }))
+);
+const AccountsPage = lazy(() =>
+  import("./pages/AccountsPage").then((m) => ({ default: m.AccountsPage }))
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+);
 
 export function App() {
   const [wizardDismissed, setWizardDismissed] = useState(false);
@@ -134,7 +155,13 @@ export function App() {
   // Translate the whole DOM (text, templates, placeholders/tooltips) and keep
   // watching for new nodes. Components read `getDict` for the few legacy keys.
   useEffect(() => {
-    setDomLocale(locale);
+    let active = true;
+    ensureLocaleLoaded(locale).then(() => {
+      if (active) setDomLocale(locale);
+    });
+    return () => {
+      active = false;
+    };
   }, [locale]);
 
   // Native desktop feel: block browser context menu & browser shortcuts (F5, Ctrl+R, Ctrl+P, Ctrl+S, Alt+Arrows)
@@ -204,23 +231,31 @@ export function App() {
     <AppShell>
       {page === "home" && <HomePage />}
       {page === "instances" && <InstancesPage />}
-      {page === "instance-detail" && (
-        <InstanceDetailPage key={selectedInstanceId ?? "none"} />
-      )}
       {page === "marketplace" && <MarketplacePage />}
-      {page === "marketplace-project" && (
-        <MarketplaceProjectPage
-          key={
-            selectedProject
-              ? `${selectedProject.source}:${selectedProject.projectId}`
-              : "none"
-          }
-        />
-      )}
-      {page === "lan" && <LanMultiplayerPage />}
-      {page === "screenshots" && <ScreenshotsPage />}
-      {page === "accounts" && <AccountsPage />}
-      {page === "settings" && <SettingsPage />}
+      <Suspense
+        fallback={
+          <div className="flex items-center justify-center py-24 text-xs text-zinc-400">
+            Загрузка...
+          </div>
+        }
+      >
+        {page === "instance-detail" && (
+          <InstanceDetailPage key={selectedInstanceId ?? "none"} />
+        )}
+        {page === "marketplace-project" && (
+          <MarketplaceProjectPage
+            key={
+              selectedProject
+                ? `${selectedProject.source}:${selectedProject.projectId}`
+                : "none"
+            }
+          />
+        )}
+        {page === "lan" && <LanMultiplayerPage />}
+        {page === "screenshots" && <ScreenshotsPage />}
+        {page === "accounts" && <AccountsPage />}
+        {page === "settings" && <SettingsPage />}
+      </Suspense>
       <CreateInstanceModal />
       <SetupWizardModal
         open={onboardingQuery.data === false && !wizardDismissed}
