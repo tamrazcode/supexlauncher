@@ -646,36 +646,18 @@
   transform: rotate(90deg) scale(1.08);
 }
 
-.group:hover .icon-play-hover {
-  transform: translateX(2.5px) scale(1.18);
-}
-
-.group:hover .icon-bounce-hover {
-  transform: translateY(-2.5px) scale(1.12);
-}
-
-.group:hover .icon-wiggle-hover {
-  transform: rotate(-10deg) scale(1.12);
+.group:hover .icon-play-hover,
+.group:hover .icon-bounce-hover,
+.group:hover .icon-wiggle-hover,
+.group:hover .icon-pulse-hover,
+.group:hover .icon-nudge-hover,
+.group:hover .icon-compass-hover,
+.group:hover .icon-refresh-hover {
+  transform: scale(1.1);
 }
 
 .group:hover .icon-plus-hover {
   transform: rotate(90deg) scale(1.15);
-}
-
-.group:hover .icon-pulse-hover {
-  transform: scale(1.18);
-}
-
-.group:hover .icon-nudge-hover {
-  transform: translateX(2px) scale(1.08);
-}
-
-.group:hover .icon-compass-hover {
-  transform: rotate(45deg) scale(1.12);
-}
-
-.group:hover .icon-refresh-hover {
-  transform: rotate(180deg);
 }
 
 button:not(:disabled):active {
