@@ -17,7 +17,7 @@
     --surface-card: rgba(16, 18, 23, 0.92);
     --surface-input: rgba(9, 10, 14, 0.85);
     --text-primary: #f4f4f5;
-    --dot-color: rgba(255, 255, 255, 0.045);
+    --dot-color: rgba(255, 255, 255, 0.12);
   }
 
   :root.theme-light {
@@ -33,7 +33,7 @@
     --surface-card: rgba(255, 255, 255, 0.94);
     --surface-input: rgba(241, 245, 249, 0.95);
     --text-primary: #0f172a;
-    --dot-color: rgba(15, 23, 42, 0.06);
+    --dot-color: rgba(15, 23, 42, 0.14);
   }
 
   body {
@@ -328,7 +328,7 @@
 /* Clean dot-grid & solid backgrounds (no muddy top neon bleed) */
 .obsidian-grid {
   background-color: var(--bg-base);
-  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
+  background-image: radial-gradient(var(--dot-color) 1.25px, transparent 1.25px);
   background-size: 22px 22px;
 }
 
