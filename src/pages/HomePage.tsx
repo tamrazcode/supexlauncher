@@ -338,7 +338,7 @@ export function HomePage() {
             desc: "Все скриншоты и быстрые ссылки",
             icon: Image,
             iconAnim: "icon-bounce-hover",
-            tone: "glow-card-violet",
+            tone: "glow-card-rose",
             onClick: () => setPage("screenshots"),
           },
           {
@@ -356,7 +356,7 @@ export function HomePage() {
               key={card.title}
               type="button"
               onClick={card.onClick}
-              className={`group glow-card ${card.tone} p-5 text-left space-y-3 cursor-pointer`}
+              className={`group glow-card ${card.tone} p-5 text-left flex flex-col items-start gap-3 cursor-pointer`}
             >
               <div className="relative z-10 glow-icon-tile text-white">
                 <Icon className={`w-4 h-4 ${card.iconAnim}`} />
