@@ -58,6 +58,8 @@ export function ConfirmModal({
           <button
             type="button"
             onClick={onCancel}
+            aria-label="Закрыть"
+            title="Закрыть"
             className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" />

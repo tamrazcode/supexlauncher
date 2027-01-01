@@ -84,9 +84,7 @@ export function UpdateBanner() {
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="text-xs font-semibold text-white">
-              {locale === "ru"
-                ? "Доступна новая версия Supex"
-                : "New Supex update available"}
+              Доступна новая версия Supex
             </span>
             <span className="glow-pill glow-pill-emerald font-mono">
               v{info.latestVersion}
@@ -123,18 +121,13 @@ export function UpdateBanner() {
           ) : (
             <Download className="w-3.5 h-3.5" />
           )}
-          {installing
-            ? locale === "ru"
-              ? "Обновление..."
-              : "Updating..."
-            : locale === "ru"
-              ? "Обновить"
-              : "Update now"}
+          {installing ? "Обновление..." : "Обновить"}
         </button>
         <button
           type="button"
           onClick={() => setDismissed(true)}
           className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+          aria-label="Скрыть"
           title="Скрыть"
         >
           <X className="w-3.5 h-3.5" />

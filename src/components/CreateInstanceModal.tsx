@@ -80,10 +80,7 @@ export function CreateInstanceModal() {
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["instances"] });
-      showToast(
-        "success",
-        locale === "ru" ? "Инстанс создан" : "Instance created"
-      );
+      showToast("success", "Инстанс создан");
       setName("");
       setGroupName("");
       setSelectedVersion("");

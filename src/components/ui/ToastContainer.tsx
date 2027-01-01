@@ -47,6 +47,7 @@ function ToastCard({ item }: { item: ToastItem }) {
 
   return (
     <div
+      role={item.type === "error" ? "alert" : "status"}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       className={`rounded-2xl obsidian-modal border ${tone.border} px-4 py-3 shadow-2xl w-80 sm:w-96 transition-all`}
@@ -78,6 +79,8 @@ function ToastCard({ item }: { item: ToastItem }) {
         <button
           type="button"
           onClick={() => removeToast(item.id)}
+          aria-label="Закрыть"
+          title="Закрыть"
           className="p-1 rounded-full text-zinc-500 hover:text-white hover:bg-white/10 transition cursor-pointer shrink-0"
         >
           <X className="w-3.5 h-3.5" />
