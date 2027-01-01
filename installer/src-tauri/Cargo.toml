@@ -1,6 +1,6 @@
 [package]
 name = "supex-setup"
-version = "0.6.23"
+version = "0.6.24"
 description = "Supex Launcher — Custom Setup Wizard"
 authors = ["Supex Team"]
 edition = "2021"

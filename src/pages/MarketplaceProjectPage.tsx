@@ -845,7 +845,7 @@ export function MarketplaceProjectPage() {
                 </div>
 
                 {sortedVersions.length > 0 && (
-                  <div className="space-y-2">
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                     <div className="text-[11px] font-semibold text-zinc-400">
                       Minecraft: Java Edition
                     </div>
@@ -931,7 +931,7 @@ export function MarketplaceProjectPage() {
                       {resolvedDeps.length}
                     </span>
                   </div>
-                  <div className="space-y-2">
+                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
                     {resolvedDeps.map((dep) => {
                       const badge =
                         dep.dependencyType === "required"
