@@ -73,6 +73,26 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
 
   const [section, setSection] = useState<SettingsSection>("appearance");
+  const navBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [navPill, setNavPill] = useState<{ top: number; height: number }>({
+    top: 0,
+    height: 0,
+  });
+
+  useEffect(() => {
+    const update = () => {
+      const el = navBtnRefs.current[section];
+      if (el) {
+        setNavPill({ top: el.offsetTop, height: el.offsetHeight });
+      }
+    };
+    const raf = requestAnimationFrame(update);
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", update);
+    };
+  }, [section, locale]);
   const [draft, setDraft] = useState<AppSettings | null>(null);
   const [savedSettings, setSavedSettings] = useState<AppSettings | null>(null);
   const [installingMajor, setInstallingMajor] = useState<number | null>(null);
@@ -238,19 +258,33 @@ export function SettingsPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         {/* Sub-navigation sidebar (XMCL-style) */}
-        <div className="space-y-1.5">
+        <div className="relative space-y-1.5">
+          {navPill.height > 0 && (
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translateY(${navPill.top}px)`,
+                height: `${navPill.height}px`,
+              }}
+              className="pointer-events-none absolute left-0 top-0 w-full rounded-2xl border accent-active transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+            />
+          )}
           {navTabs.map((item) => {
             const Icon = item.icon;
             const active = section === item.id;
             return (
               <button
                 key={item.id}
+                ref={(el) => {
+                  navBtnRefs.current[item.id] = el;
+                }}
                 type="button"
                 onClick={() => setSection(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-semibold border transition cursor-pointer ${
+                style={active ? { color: "var(--accent-400)" } : undefined}
+                className={`relative z-10 w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-2xl text-xs font-semibold border border-transparent transition-colors duration-200 cursor-pointer ${
                   active
-                    ? "accent-active"
-                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border-transparent"
+                    ? ""
+                    : "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
                 }`}
               >
                 <Icon className="w-4 h-4" />
