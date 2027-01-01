@@ -43,13 +43,13 @@ impl TaskManager {
 
     pub fn register(&self, task_id: &str) -> Arc<AtomicBool> {
         let token = Arc::new(AtomicBool::new(false));
-        let mut map = self.tokens.lock().expect("TaskManager mutex poisoned");
+        let mut map = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         map.insert(task_id.to_string(), token.clone());
         token
     }
 
     pub fn cancel(&self, task_id: &str) -> bool {
-        let map = self.tokens.lock().expect("TaskManager mutex poisoned");
+        let map = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(token) = map.get(task_id) {
             token.store(true, Ordering::SeqCst);
             true
@@ -59,7 +59,7 @@ impl TaskManager {
     }
 
     pub fn unregister(&self, task_id: &str) {
-        let mut map = self.tokens.lock().expect("TaskManager mutex poisoned");
+        let mut map = self.tokens.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(task_id);
     }
 }
@@ -147,7 +147,7 @@ impl Downloader {
             move |status: &str, force: bool| {
                 let Some(cb) = &on_progress else { return };
                 if !force {
-                    let mut guard = last_emit.lock().unwrap();
+                    let mut guard = last_emit.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.elapsed() < Duration::from_millis(120) {
                         return;
                     }
