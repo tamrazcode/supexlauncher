@@ -160,7 +160,7 @@ pub async fn register_offline_skin(
                             write_http_response(
                                 &mut sock,
                                 "200 OK",
-                                "application/json",
+                                "application/json; charset=utf-8",
                                 body.as_bytes(),
                             )
                             .await;

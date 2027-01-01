@@ -78,10 +78,23 @@ export function MarketplacePage() {
   const openMarketplaceProject = useAppStore((s) => s.openMarketplaceProject);
   const queryClient = useQueryClient();
 
-  const [source, setSource] = useState<"modrinth" | "curseforge">("modrinth");
+  const [source, setSource] = useState<"modrinth" | "curseforge">(() => {
+    const saved = localStorage.getItem("supex_mp_source");
+    return saved === "curseforge" ? "curseforge" : "modrinth";
+  });
   const [query, setQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
-  const [sort, setSort] = useState("downloads");
+  const [sort, setSort] = useState(() => {
+    return localStorage.getItem("supex_mp_sort") || "downloads";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("supex_mp_source", source);
+  }, [source]);
+
+  useEffect(() => {
+    localStorage.setItem("supex_mp_sort", sort);
+  }, [sort]);
 
   // Live debounced search as the user types (no Enter required)
   useEffect(() => {

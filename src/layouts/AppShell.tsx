@@ -24,6 +24,7 @@ import { useAppStore } from "../stores/appStore";
 import { api, formatError } from "../lib/tauri";
 import { TaskDrawer } from "../components/TaskDrawer";
 import { UpdateBanner } from "../components/UpdateBanner";
+import { NotificationCenter } from "../components/NotificationCenter";
 import { CommandPalette } from "../components/CommandPalette";
 import { ToastContainer } from "../components/ui/ToastContainer";
 import { Tooltip } from "../components/ui/Tooltip";
@@ -1135,6 +1136,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       <ToastContainer />
+      <div className="fixed top-3 right-3 z-[130]">
+        <NotificationCenter />
+      </div>
       <TaskDrawer />
       <CommandPalette />
       {instanceCtx.modals}

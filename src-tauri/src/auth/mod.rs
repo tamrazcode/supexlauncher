@@ -726,27 +726,52 @@ pub async fn resolve_launch_credentials(
                 };
 
                 if let Some(png_bytes) = png_bytes_opt {
-                    if let (Ok(jar_path), Ok((api_url, prefetched))) = (
-                        yggdrasil::ensure_authlib_injector(downloader, paths, on_progress).await,
-                        offline_skin_server::register_offline_skin(
-                            &account.username,
-                            &uuid_nodash,
-                            &account.skin_model,
-                            png_bytes,
-                        )
-                        .await,
-                    ) {
-                        extra_jvm_args.push(format!(
-                            "-javaagent:{}={}",
-                            jar_path.display(),
-                            api_url
-                        ));
-                        extra_jvm_args.push(format!(
-                            "-Dauthlibinjector.yggdrasil.prefetched={}",
-                            prefetched
-                        ));
-                        extra_jvm_args.push("-Dauthlibinjector.noShowServerName".to_string());
+                    match yggdrasil::ensure_authlib_injector(downloader, paths, on_progress).await {
+                        Ok(jar_path) => {
+                            match offline_skin_server::register_offline_skin(
+                                &account.username,
+                                &uuid_nodash,
+                                &account.skin_model,
+                                png_bytes,
+                            )
+                            .await
+                            {
+                                Ok((api_url, prefetched)) => {
+                                    extra_jvm_args.push(format!(
+                                        "-javaagent:{}={}",
+                                        jar_path.display(),
+                                        api_url
+                                    ));
+                                    extra_jvm_args.push(format!(
+                                        "-Dauthlibinjector.yggdrasil.prefetched={}",
+                                        prefetched
+                                    ));
+                                    extra_jvm_args
+                                        .push("-Dauthlibinjector.noShowServerName".to_string());
+                                }
+                                Err(e) => {
+                                    tracing::warn!(
+                                        "Failed to start offline skin server for '{}': {}",
+                                        account.username,
+                                        e
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "Failed to ensure authlib-injector for offline skin ('{}'): {}",
+                                account.username,
+                                e
+                            );
+                        }
                     }
+                } else {
+                    tracing::warn!(
+                        "Could not load offline skin source for '{}': {}",
+                        account.username,
+                        skin_src
+                    );
                 }
             }
 
