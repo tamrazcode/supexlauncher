@@ -1190,7 +1190,7 @@ struct ShareCodePayload {
     mods: Vec<String>,
 }
 
-/// Generates a compact `SUPEX1:...` share code containing the instance's MC/loader and Modrinth mod project IDs.
+/// Generates a compact `SUPEX:...` share code containing the instance's MC/loader and Modrinth mod project IDs.
 pub async fn export_instance_share_code(
     db: &Database,
     paths: &LauncherPaths,
@@ -1230,10 +1230,10 @@ pub async fn export_instance_share_code(
     let mut enc = DeflateEncoder::new(Vec::new(), Compression::best());
     enc.write_all(&json_bytes)?;
     let compressed = enc.finish()?;
-    Ok(format!("SUPEX1:{}", URL_SAFE_NO_PAD.encode(compressed)))
+    Ok(format!("SUPEX:{}", URL_SAFE_NO_PAD.encode(compressed)))
 }
 
-/// Imports a `SUPEX1:...` share code by creating a new instance and downloading all referenced Modrinth mods.
+/// Imports a `SUPEX:...` (or legacy `SUPEX1:...`) share code by creating a new instance and downloading all referenced Modrinth mods.
 pub async fn import_instance_share_code(
     downloader: &Downloader,
     db: &Database,
@@ -1247,8 +1247,9 @@ pub async fn import_instance_share_code(
 
     let body = code
         .trim()
-        .strip_prefix("SUPEX1:")
-        .ok_or_else(|| AppError::Validation("Код сборки должен начинаться с SUPEX1:".into()))?;
+        .strip_prefix("SUPEX:")
+        .or_else(|| trimmed.strip_prefix("SUPEX1:"))
+        .ok_or_else(|| AppError::Validation("Код сборки должен начинаться с SUPEX:".into()))?;
     let compressed = URL_SAFE_NO_PAD
         .decode(body.trim())
         .map_err(|_| AppError::Validation("Некорректный формат кода сборки".into()))?;

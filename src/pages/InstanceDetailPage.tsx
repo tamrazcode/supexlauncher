@@ -1301,7 +1301,7 @@ export function InstanceDetailPage() {
                           await api.copyTextToClipboard(code).catch(() => {});
                           showToast(
                             "success",
-                            "Код сборки SUPEX1 скопирован в буфер обмена"
+                            "Код сборки SUPEX скопирован в буфер обмена"
                           );
                         } catch (err) {
                           showToast("error", formatError(err));

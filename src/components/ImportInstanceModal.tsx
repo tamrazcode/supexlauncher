@@ -181,7 +181,7 @@ export function ImportInstanceModal({
             }
           >
             <Package className="w-3.5 h-3.5" />
-            Код SUPEX1
+            Код SUPEX
           </button>
         </div>
 
@@ -328,13 +328,13 @@ export function ImportInstanceModal({
           >
             <div>
               <label className="block text-xs text-zinc-400 mb-1">
-                Вставьте код сборки (начинается с SUPEX1:)
+                Вставьте код сборки (начинается с SUPEX:)
               </label>
               <textarea
                 value={shareCode}
                 onChange={(e) => setShareCode(e.target.value)}
                 rows={4}
-                placeholder="SUPEX1:..."
+                placeholder="SUPEX:..."
                 required
                 className="w-full px-3.5 py-2.5 rounded-2xl border border-white/10 bg-black/50 text-xs text-white font-mono outline-none focus:border-white/25"
               />
