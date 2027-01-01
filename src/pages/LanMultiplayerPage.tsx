@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
@@ -49,6 +49,33 @@ export function LanMultiplayerPage() {
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<"p2p" | "servers" | "lan">("p2p");
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [tabPill, setTabPill] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  }>({ left: 0, top: 0, width: 0, height: 0 });
+
+  useEffect(() => {
+    const update = () => {
+      const el = tabBtnRefs.current[tab];
+      if (el) {
+        setTabPill({
+          left: el.offsetLeft,
+          top: el.offsetTop,
+          width: el.offsetWidth,
+          height: el.offsetHeight,
+        });
+      }
+    };
+    const raf = requestAnimationFrame(update);
+    window.addEventListener("resize", update);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("resize", update);
+    };
+  }, [tab]);
 
   // P2P Host state
   const [hostPort, setHostPort] = useState("25565");
@@ -255,7 +282,19 @@ export function LanMultiplayerPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-black/45 border border-white/[0.08] w-fit">
+      <div className="relative flex flex-wrap items-center gap-1.5 p-1 rounded-2xl bg-black/45 border border-white/[0.08] w-fit">
+        {tabPill.width > 0 && (
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `translate(${tabPill.left}px, ${tabPill.top}px)`,
+              width: `${tabPill.width}px`,
+              height: `${tabPill.height}px`,
+              backgroundColor: "var(--accent-500)",
+            }}
+            className="pointer-events-none absolute left-0 top-0 rounded-xl transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+          />
+        )}
         {[
           { id: "p2p" as const, label: "Игра с друзьями (P2P)", icon: Users },
           { id: "servers" as const, label: "Избранные серверы", icon: Server },
@@ -266,16 +305,16 @@ export function LanMultiplayerPage() {
           return (
             <button
               key={item.id}
+              ref={(el) => {
+                tabBtnRefs.current[item.id] = el;
+              }}
               type="button"
               onClick={() => setTab(item.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition cursor-pointer ${
+              className={`relative z-10 inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-colors duration-200 cursor-pointer ${
                 active
                   ? "text-zinc-950"
                   : "text-zinc-400 hover:text-white"
               }`}
-              style={
-                active ? { backgroundColor: "var(--accent-500)" } : undefined
-              }
             >
               <Icon className="w-3.5 h-3.5" />
               {item.label}

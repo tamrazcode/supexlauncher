@@ -379,15 +379,25 @@ where
         }
     }
 
+    let has_verified_hash = item.sha1.is_some() || item.sha256.is_some();
     if let Some(expected_size) = item.size {
         if expected_size > 0 && written != expected_size {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(AppError::Other(format!(
-                "Size mismatch for {}: expected {} bytes, got {}",
-                item.dest.display(),
-                expected_size,
-                written
-            )));
+            if has_verified_hash {
+                tracing::warn!(
+                    "Ignoring manifest size mismatch for {} (expected {} bytes, got {}) because cryptographic hash matched",
+                    item.dest.display(),
+                    expected_size,
+                    written
+                );
+            } else {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(AppError::Other(format!(
+                    "Size mismatch for {}: expected {} bytes, got {}",
+                    item.dest.display(),
+                    expected_size,
+                    written
+                )));
+            }
         }
     }
 
