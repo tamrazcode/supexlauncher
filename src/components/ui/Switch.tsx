@@ -30,12 +30,12 @@ export function Switch({ checked, onChange, label, description }: SwitchProps) {
               }
             : undefined
         }
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition cursor-pointer ${
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-[background-color,border-color,box-shadow] duration-300 ease-out active:scale-95 cursor-pointer ${
           checked ? "" : "bg-white/[0.06] border-white/15"
         }`}
       >
         <span
-          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition ${
+          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-md transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${
             checked ? "translate-x-5.5" : "translate-x-1"
           }`}
         />

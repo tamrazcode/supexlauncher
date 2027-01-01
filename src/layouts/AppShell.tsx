@@ -1030,7 +1030,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   {active && !isDraggingThis && (
                     <span
                       style={{ backgroundColor: "var(--accent-400)" }}
-                      className="absolute left-1 w-1 h-7 rounded-full"
+                      className="absolute left-1 w-1 h-7 rounded-full transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
                     />
                   )}
                   <Tooltip

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Archive,
@@ -143,6 +143,18 @@ export function InstanceDetailPage() {
   const [uploadingLogs, setUploadingLogs] = useState(false);
   const [snapshotsOpen, setSnapshotsOpen] = useState(false);
   const [bisectOpen, setBisectOpen] = useState(false);
+  const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number }>({
+    left: 0,
+    width: 0,
+  });
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  useEffect(() => {
+    const el = tabBtnRefs.current[detailTab];
+    if (el) {
+      setTabIndicator({ left: el.offsetLeft, width: el.offsetWidth });
+    }
+  }, [detailTab, inst?.loaderType]);
   const [updatingPack, setUpdatingPack] = useState(false);
   const [serverCmd, setServerCmd] = useState("");
   const [serverProps, setServerProps] = useState<Record<string, string> | null>(
@@ -727,28 +739,40 @@ export function InstanceDetailPage() {
       )}
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-white/[0.08] overflow-x-auto">
+      <div className="relative flex items-center gap-1 border-b border-white/[0.08] overflow-x-auto">
         {tabs.map((tab) => (
           <button
             key={tab.id}
+            ref={(el) => {
+              tabBtnRefs.current[tab.id] = el;
+            }}
             onClick={() => {
               setDetailTab(tab.id);
               setStoreTabOpen(null);
             }}
             style={
-              detailTab === tab.id
-                ? { borderColor: "var(--accent-400)", color: "var(--accent-400)" }
-                : undefined
+              detailTab === tab.id ? { color: "var(--accent-400)" } : undefined
             }
-            className={`px-3.5 py-2.5 text-xs font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
+            className={`px-3.5 py-2.5 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
               detailTab === tab.id
                 ? ""
-                : "border-transparent text-zinc-400 hover:text-zinc-200"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             {tab.label}
           </button>
         ))}
+        {tabIndicator.width > 0 && (
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${tabIndicator.left}px)`,
+              width: `${tabIndicator.width}px`,
+              backgroundColor: "var(--accent-400)",
+            }}
+            className="pointer-events-none absolute bottom-0 left-0 h-[2px] rounded-full transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)]"
+          />
+        )}
       </div>
 
       {/* Overview (XMCL-style Bento Dashboard) */}
