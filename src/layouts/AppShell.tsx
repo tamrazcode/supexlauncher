@@ -932,7 +932,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       label={
                         isDraggingThis
                           ? ""
-                          : `${g.name} (${memberInstances.length}) — ЛКМ раскрыть, ПКМ настроить`
+                          : `${g.name} (${memberInstances.length})`
                       }
                     >
                       <button
@@ -1104,7 +1104,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     label={
                       isDraggingThis
                         ? ""
-                        : `${inst.name} (${inst.mcVersion}) — перетащите для сортировки или в группу`
+                        : `${inst.name} (${inst.mcVersion})`
                     }
                   >
                     <button
