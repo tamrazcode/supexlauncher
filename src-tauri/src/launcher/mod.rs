@@ -437,14 +437,37 @@ pub async fn launch_instance(
     let base_vanilla =
         versions::ensure_version_json(downloader.client(), &paths, &instance.mc_version).await?;
     let required_java = versions::recommended_java_major(&base_vanilla);
-    let java_path: PathBuf = if let Some(custom) = &instance.java_path {
+    let java_path: PathBuf = if let Some(custom) = instance
+        .java_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         PathBuf::from(custom)
-    } else if let Some(default_java) = &settings.default_java_path {
+    } else if let Some(default_java) = settings
+        .default_java_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
         PathBuf::from(default_java)
     } else if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
         PathBuf::from(found.path)
     } else {
-        let _ = java::detect_and_sync_java_runtimes(&db, &paths);
+        emit_log(
+            &app,
+            &instance_id,
+            "launcher",
+            format!(
+                "[Supex] Scanning system for Java {}...",
+                required_java
+            ),
+        );
+        let db_scan = db.clone();
+        let paths_scan = paths.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            java::detect_and_sync_java_runtimes(&db_scan, &paths_scan)
+        })
+        .await;
+
         if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
             PathBuf::from(found.path)
         } else {
@@ -453,14 +476,14 @@ pub async fn launch_instance(
                 &instance_id,
                 "downloading",
                 None,
-                Some(format!("Installing Java {} (Adoptium Temurin)...", required_java)),
+                Some(format!("Installing Java {}...", required_java)),
             );
             emit_log(
                 &app,
                 &instance_id,
                 "launcher",
                 format!(
-                    "[Supex] Java {} not found locally. Downloading Eclipse Adoptium Temurin {}...",
+                    "[Supex] Java {} not found locally. Downloading Java {} (Adoptium / Azul Zulu / Mojang)...",
                     required_java, required_java
                 ),
             );

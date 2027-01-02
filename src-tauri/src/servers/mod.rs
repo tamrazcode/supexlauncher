@@ -246,7 +246,12 @@ pub async fn launch_server_instance(
     {
         PathBuf::from(custom)
     } else {
-        let _ = java::detect_and_sync_java_runtimes(&db, &paths);
+        let db_scan = db.clone();
+        let paths_scan = paths.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            java::detect_and_sync_java_runtimes(&db_scan, &paths_scan)
+        })
+        .await;
         if let Some(found) = java::find_best_java_for_major(&db, required_java)? {
             PathBuf::from(found.path)
         } else {

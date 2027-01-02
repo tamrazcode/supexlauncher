@@ -76,22 +76,71 @@ pub struct DownloadItem {
 #[derive(Clone)]
 pub struct Downloader {
     client: Client,
+    http1_client: Client,
     tasks: TaskManager,
 }
 
 impl Downloader {
     pub fn new(tasks: TaskManager) -> AppResult<Self> {
+        let user_agent = format!("Supex/{}", env!("CARGO_PKG_VERSION"));
         let client = Client::builder()
-            .user_agent(format!("Supex/{}", env!("CARGO_PKG_VERSION")))
+            .user_agent(&user_agent)
             .pool_max_idle_per_host(16)
             .connect_timeout(Duration::from_secs(20))
-            .timeout(Duration::from_secs(180))
+            .read_timeout(Duration::from_secs(45))
+            .tcp_keepalive(Duration::from_secs(30))
             .build()?;
-        Ok(Self { client, tasks })
+        let http1_client = Client::builder()
+            .user_agent(&user_agent)
+            .http1_only()
+            .no_gzip()
+            .pool_max_idle_per_host(8)
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .tcp_keepalive(Duration::from_secs(30))
+            .build()?;
+        Ok(Self {
+            client,
+            http1_client,
+            tasks,
+        })
     }
 
     pub fn client(&self) -> &Client {
         &self.client
+    }
+
+    pub fn http1_client(&self) -> &Client {
+        &self.http1_client
+    }
+
+    /// Fetches a URL as raw bytes, retrying with HTTP/1.1 (no gzip) if HTTP/2 or body decoding fails.
+    pub async fn fetch_bytes_resilient(&self, url: &str) -> AppResult<Vec<u8>> {
+        let mut last_err: Option<AppError> = None;
+        for attempt in 1..=3u32 {
+            let client = if attempt == 1 {
+                &self.client
+            } else {
+                &self.http1_client
+            };
+            let res: Result<Vec<u8>, AppError> = async {
+                let resp = client.get(url).send().await?.error_for_status()?;
+                let bytes = resp.bytes().await?;
+                Ok(bytes.to_vec())
+            }
+            .await;
+            match res {
+                Ok(bytes) => return Ok(bytes),
+                Err(err) => {
+                    tracing::warn!(url = %url, attempt, error = %err, "Resilient fetch attempt failed");
+                    last_err = Some(err);
+                    if attempt < 3 {
+                        tokio::time::sleep(Duration::from_millis(400 * attempt as u64)).await;
+                    }
+                }
+            }
+        }
+        Err(last_err.unwrap_or_else(|| AppError::Other(format!("Failed to fetch {}", url))))
     }
 
     pub fn tasks(&self) -> &TaskManager {
@@ -175,6 +224,7 @@ impl Downloader {
         let aborted = Arc::new(AtomicBool::new(false));
         let results: Vec<AppResult<()>> = stream::iter(items.into_iter().map(|item| {
             let client = self.client.clone();
+            let http1_client = self.http1_client.clone();
             let cancel = cancel_token.clone();
             let aborted = aborted.clone();
             let completed_count = completed_count.clone();
@@ -199,8 +249,15 @@ impl Downloader {
                     return Ok(());
                 }
 
-                if let Err(err) =
-                    download_with_retries(&client, &item, &cancel, &downloaded_bytes, &emit).await
+                if let Err(err) = download_with_retries(
+                    &client,
+                    &http1_client,
+                    &item,
+                    &cancel,
+                    &downloaded_bytes,
+                    &emit,
+                )
+                .await
                 {
                     if !matches!(err, AppError::Cancelled) {
                         aborted.store(true, Ordering::SeqCst);
@@ -250,6 +307,7 @@ impl Downloader {
 
 async fn download_with_retries<F>(
     client: &Client,
+    http1_client: &Client,
     item: &DownloadItem,
     cancel: &AtomicBool,
     downloaded_bytes: &AtomicU64,
@@ -261,49 +319,9 @@ where
     let max_attempts = 4u32;
     let mut last_err: Option<AppError> = None;
 
-    for attempt in 1..=max_attempts {
-        if cancel.load(Ordering::SeqCst) {
-            return Err(AppError::Cancelled);
-        }
-
-        match download_once(client, item, cancel, downloaded_bytes, emit).await {
-            Ok(()) => return Ok(()),
-            Err(AppError::Cancelled) => return Err(AppError::Cancelled),
-            Err(err) => {
-                tracing::warn!(
-                    url = %item.url,
-                    attempt,
-                    error = %err,
-                    "Download attempt failed"
-                );
-                last_err = Some(err);
-                if attempt < max_attempts {
-                    let backoff = Duration::from_millis(400 * (1u64 << (attempt - 1)));
-                    tokio::time::sleep(backoff).await;
-                }
-            }
-        }
-    }
-
-    Err(last_err.unwrap_or_else(|| AppError::Other(format!("Failed to download {}", item.url))))
-}
-
-async fn download_once<F>(
-    client: &Client,
-    item: &DownloadItem,
-    cancel: &AtomicBool,
-    downloaded_bytes: &AtomicU64,
-    emit: &F,
-) -> AppResult<()>
-where
-    F: Fn(&str, bool) + Send + Sync,
-{
     if let Some(parent) = item.dest.parent() {
         fs::create_dir_all(parent)?;
     }
-
-    let resp = client.get(&item.url).send().await?.error_for_status()?;
-    let mut stream = resp.bytes_stream();
 
     let file_name = item
         .dest
@@ -314,10 +332,101 @@ where
         .dest
         .with_file_name(format!(".{}.{}.part", file_name, Uuid::new_v4()));
 
-    let mut file = File::create(&tmp_path)?;
-    let mut sha1_hasher = item.sha1.as_ref().map(|_| Sha1::new());
-    let mut sha256_hasher = item.sha256.as_ref().map(|_| Sha256::new());
-    let mut written: u64 = 0;
+    for attempt in 1..=max_attempts {
+        if cancel.load(Ordering::SeqCst) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(AppError::Cancelled);
+        }
+
+        // First attempt uses HTTP/2+1 client; retries switch to HTTP/1.1 without gzip
+        // to avoid HTTP/2 stream resets and proxy/DPI "error decoding response body".
+        let active_client = if attempt == 1 { client } else { http1_client };
+
+        match download_once(
+            active_client,
+            item,
+            &tmp_path,
+            cancel,
+            downloaded_bytes,
+            emit,
+        )
+        .await
+        {
+            Ok(()) => return Ok(()),
+            Err(AppError::Cancelled) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(AppError::Cancelled);
+            }
+            Err(err) => {
+                tracing::warn!(
+                    url = %item.url,
+                    attempt,
+                    error = %err,
+                    "Download attempt failed"
+                );
+                // On checksum/size mismatch, discard partial file and restart clean
+                if matches!(err, AppError::ChecksumMismatch { .. }) {
+                    let _ = fs::remove_file(&tmp_path);
+                }
+                last_err = Some(err);
+                if attempt < max_attempts {
+                    let backoff = Duration::from_millis(500 * (1u64 << (attempt - 1)));
+                    tokio::time::sleep(backoff).await;
+                }
+            }
+        }
+    }
+
+    let _ = fs::remove_file(&tmp_path);
+    Err(last_err.unwrap_or_else(|| AppError::Other(format!("Failed to download {}", item.url))))
+}
+
+async fn download_once<F>(
+    client: &Client,
+    item: &DownloadItem,
+    tmp_path: &Path,
+    cancel: &AtomicBool,
+    downloaded_bytes: &AtomicU64,
+    emit: &F,
+) -> AppResult<()>
+where
+    F: Fn(&str, bool) + Send + Sync,
+{
+    let existing_len = fs::metadata(tmp_path).map(|m| m.len()).unwrap_or(0);
+    let mut req = client
+        .get(&item.url)
+        .header(reqwest::header::ACCEPT_ENCODING, "identity");
+    if existing_len > 0 {
+        req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
+    }
+
+    let resp = req.send().await?;
+    let status = resp.status();
+
+    // If server rejected the Range (416), wipe partial file and retry fresh on next attempt
+    if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+        let _ = fs::remove_file(tmp_path);
+        return Err(AppError::Other("Range not satisfiable, restarting download".into()));
+    }
+    let resp = resp.error_for_status()?;
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT && existing_len > 0;
+
+    let mut stream = resp.bytes_stream();
+
+    let mut file = if resumed {
+        fs::OpenOptions::new().append(true).open(tmp_path)?
+    } else {
+        if existing_len > 0 {
+            let _ = downloaded_bytes.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                Some(cur.saturating_sub(existing_len))
+            });
+        }
+        File::create(tmp_path)?
+    };
+
+    let mut sha1_hasher = (!resumed && item.sha1.is_some()).then(Sha1::new);
+    let mut sha256_hasher = (!resumed && item.sha256.is_some()).then(Sha256::new);
+    let mut written_this_attempt: u64 = 0;
 
     let write_res: AppResult<()> = async {
         while let Some(chunk_res) = stream.next().await {
@@ -333,7 +442,7 @@ where
                 h.update(&chunk);
             }
             let len = chunk.len() as u64;
-            written += len;
+            written_this_attempt += len;
             downloaded_bytes.fetch_add(len, Ordering::Relaxed);
             emit("running", false);
         }
@@ -343,22 +452,48 @@ where
     .await;
 
     if let Err(err) = write_res {
-        if written > 0 {
-            let _ = downloaded_bytes.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
-                Some(cur.saturating_sub(written))
-            });
-        }
         drop(file);
-        let _ = fs::remove_file(&tmp_path);
+        // Keep partial file on network/body error so the next attempt can resume via Range
+        if matches!(err, AppError::Cancelled) {
+            let _ = fs::remove_file(tmp_path);
+        }
         return Err(err);
     }
 
     drop(file);
 
+    let total_written = if resumed {
+        existing_len + written_this_attempt
+    } else {
+        written_this_attempt
+    };
+
+    if resumed && (item.sha1.is_some() || item.sha256.is_some()) {
+        // Re-hash the assembled file after a resumed download
+        let mut f = File::open(tmp_path)?;
+        let mut buf = [0u8; 64 * 1024];
+        let mut h1 = item.sha1.as_ref().map(|_| Sha1::new());
+        let mut h256 = item.sha256.as_ref().map(|_| Sha256::new());
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            if let Some(h) = h1.as_mut() {
+                h.update(&buf[..n]);
+            }
+            if let Some(h) = h256.as_mut() {
+                h.update(&buf[..n]);
+            }
+        }
+        sha1_hasher = h1;
+        sha256_hasher = h256;
+    }
+
     if let Some(expected) = &item.sha1 {
         let actual = hex::encode(sha1_hasher.unwrap().finalize());
         if !actual.eq_ignore_ascii_case(expected) {
-            let _ = fs::remove_file(&tmp_path);
+            let _ = fs::remove_file(tmp_path);
             return Err(AppError::ChecksumMismatch {
                 file: item.dest.display().to_string(),
                 expected: expected.clone(),
@@ -370,7 +505,7 @@ where
     if let Some(expected) = &item.sha256 {
         let actual = hex::encode(sha256_hasher.unwrap().finalize());
         if !actual.eq_ignore_ascii_case(expected) {
-            let _ = fs::remove_file(&tmp_path);
+            let _ = fs::remove_file(tmp_path);
             return Err(AppError::ChecksumMismatch {
                 file: item.dest.display().to_string(),
                 expected: expected.clone(),
@@ -381,32 +516,32 @@ where
 
     let has_verified_hash = item.sha1.is_some() || item.sha256.is_some();
     if let Some(expected_size) = item.size {
-        if expected_size > 0 && written != expected_size {
+        if expected_size > 0 && total_written != expected_size {
             if has_verified_hash {
                 tracing::warn!(
                     "Ignoring manifest size mismatch for {} (expected {} bytes, got {}) because cryptographic hash matched",
                     item.dest.display(),
                     expected_size,
-                    written
+                    total_written
                 );
             } else {
-                let _ = fs::remove_file(&tmp_path);
+                let _ = fs::remove_file(tmp_path);
                 return Err(AppError::Other(format!(
                     "Size mismatch for {}: expected {} bytes, got {}",
                     item.dest.display(),
                     expected_size,
-                    written
+                    total_written
                 )));
             }
         }
     }
 
-    if let Err(err) = fs::rename(&tmp_path, &item.dest) {
+    if let Err(err) = fs::rename(tmp_path, &item.dest) {
         if item.dest.exists() {
             let _ = fs::remove_file(&item.dest);
-            fs::rename(&tmp_path, &item.dest)?;
+            fs::rename(tmp_path, &item.dest)?;
         } else {
-            let _ = fs::remove_file(&tmp_path);
+            let _ = fs::remove_file(tmp_path);
             return Err(AppError::Io(err));
         }
     }

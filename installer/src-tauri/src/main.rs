@@ -97,6 +97,12 @@ fn check_system_java() -> JavaCheckSummary {
     let mut candidates = Vec::new();
     let exe = if cfg!(windows) { "java.exe" } else { "java" };
 
+    if let Ok(jh) = std::env::var("JAVA_HOME") {
+        let f = PathBuf::from(jh).join("bin").join(exe);
+        if f.is_file() {
+            candidates.push(f);
+        }
+    }
     if let Ok(p) = std::env::var("PATH") {
         for dir in std::env::split_paths(&p) {
             let f = dir.join(exe);
@@ -110,10 +116,20 @@ fn check_system_java() -> JavaCheckSummary {
         for root in [
             r"C:\Program Files\Java",
             r"C:\Program Files\Eclipse Adoptium",
+            r"C:\Program Files\AdoptOpenJDK",
             r"C:\Program Files\Zulu",
             r"C:\Program Files\Microsoft",
+            r"C:\Program Files\BellSoft",
+            r"C:\Program Files\Amazon Corretto",
+            r"C:\Program Files\GraalVM",
+            r"C:\Program Files\Semeru",
+            r"C:\Program Files\SapMachine",
+            r"C:\Program Files (x86)\Java",
         ] {
             collect_java(Path::new(root), exe, 3, &mut candidates);
+        }
+        if let Ok(up) = std::env::var("USERPROFILE") {
+            collect_java(&PathBuf::from(up).join(".jdks"), exe, 4, &mut candidates);
         }
     }
 

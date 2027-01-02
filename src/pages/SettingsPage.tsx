@@ -25,7 +25,7 @@ import { JavaMemorySelector, type MemoryMode } from "../components/JavaMemorySel
 import { applyThemeWithWave } from "../layouts/AppShell";
 import type { AppSettings } from "../lib/types";
 
-const JAVA_VERSIONS = [8, 17, 21] as const;
+const JAVA_VERSIONS = [8, 17, 21, 25] as const;
 
 const ACCENT_PRESETS = [
   { id: "emerald", label: "Изумруд", swatch: "bg-emerald-400" },
@@ -570,6 +570,11 @@ export function SettingsPage() {
                         <span className="text-xs text-zinc-300 font-mono">
                           {rt.fullVersion}
                         </span>
+                        {rt.vendor && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-300">
+                            {rt.vendor}
+                          </span>
+                        )}
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-zinc-400">
                           {rt.arch}
                         </span>
